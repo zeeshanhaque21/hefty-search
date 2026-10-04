@@ -6,9 +6,10 @@ Date: 2026-10-04.
 
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
-Three Space Bunny builders are active in one leased worktree with disjoint ownership.
+Space Bunny UI/backend repairs and independent Muse inference review are active with disjoint ownership.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
-The UI builder reports the nine reviewed defects fixed with regression coverage; coordinator development and browser checks passed, and fresh independent re-review is pending.
+The first UI repair handoff passed development/browser checks and remote CI, but fresh Muse review accepts only F2-F9.
+Unknown/ambiguous folder scope still widens to an unconstrained search, so F1 is back in a narrow repair round.
 
 The first source-independent Muse review is saved in docs/reviews/000-contract-review.md.
 The coordinator tightened contracts and acceptance criteria in response; source/runtime conformance remains pending.
@@ -20,7 +21,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Repair checks green: 141 tests and four browser tests; fresh re-review pending | Space Bunny UI / Muse critic |
+| Frontend and desktop search UX | Checks and CI green; Muse accepts F2-F9, F1 refusal repair active | Space Bunny UI |
 | Tauri backend and encrypted index | Initial handoff compile-unverified; compile repairs and real fixture smoke active | Space Bunny backend |
 | Portable local inference and verified model setup | Real model smoke and integrity checks reported; independent verification pending | Space Bunny inference / Muse critic |
 | Integration and native macOS validation | Pending first working slice | Coordinator |
@@ -52,13 +53,16 @@ Exact results are saved in docs/verification/gate-20261004T090129Z.json.
 These checks exercise the frontend and synthetic fixture seam, not native indexing or semantic search.
 Fresh Muse review is saved in docs/reviews/001-ui-review.md and independently reran the same 93 tests successfully.
 The review found broken folder/date scope wiring, stale preview responses, poll-triggered searches, and six smaller interaction/hardening defects.
-Space Bunny returned repairs for all nine findings; fresh re-review remains required.
+Space Bunny returned repairs for all nine findings; fresh review accepted F2-F9 but rejected F1's unresolved-scope behavior.
 The completed repair handoff subsequently passed coordinator-run typecheck, lint, 141 unit/component tests, web build, and four browser E2E tests after a representative single-test run.
 The executed count differs from the builder's reported 142; the observed count and limits are recorded in docs/verification/005-ui-repair-gate.md.
 Available public reference captures do not match the current opaque browser panel, so visual fidelity remains failed rather than passed.
 The frontend CI workflow checks type safety, lint, tests, and web build only; it does not prove desktop or semantic behavior.
 The first CI run on WIP commit 71cc194 failed on scope regression-test type errors during the active repair round.
-The failure is recorded in docs/verification/003-wip-ci.md and must clear on a completed repair commit.
+The earlier failure is recorded in docs/verification/003-wip-ci.md.
+Remote run 37193551956 passed for exact commit 6d838f79dba4bc9713a3dcec9ae34e62a05f0bc5.
+That green CI does not close F1, whose existing regression incorrectly permits an unconstrained search alongside an error banner.
+The narrow follow-up must refuse unresolved scopes without any search request and prevent earlier responses from repopulating results.
 
 ## Prepared test data
 

@@ -22,10 +22,15 @@ Neither route is replaced with a paid gateway model.
 ## Evidence
 
 Frontend typecheck, lint, 93 unit/component tests, and web build passed in the coordinator-run [development gate](https://github.com/zeeshanhaque21/hefty-search/blob/71cc194/docs/verification/002-frontend-gate.md).
+The later [repair gate](https://github.com/zeeshanhaque21/hefty-search/blob/6d838f7/docs/verification/005-ui-repair-gate.md) passed coordinator-run typecheck, lint, 141 unit/component tests, four browser E2E tests, and web build.
+Remote frontend [CI passed](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37193551956) on exact commit 6d838f79dba4bc9713a3dcec9ae34e62a05f0bc5.
 Native application build and semantic end-to-end gates remain open.
-Fresh [independent Muse UI review](https://github.com/zeeshanhaque21/hefty-search/blob/71cc194/docs/reviews/001-ui-review.md) is FAIL with nine defects assigned back to Space Bunny.
+Initial [independent Muse UI review](https://github.com/zeeshanhaque21/hefty-search/blob/71cc194/docs/reviews/001-ui-review.md) failed with nine defects assigned back to Space Bunny.
+The fresh [repair recheck](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/reviews/002-ui-recheck.md) accepts F2-F9 but rejects F1 because an unresolved folder scope still issues an unconstrained search.
+Space Bunny is repairing that refusal path; reference fidelity remains failed.
 The passing frontend tests do not establish real indexing, native IPC, or semantic retrieval.
-The first remote frontend CI run [failed on WIP regression-test type errors](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37191268179); the active repair round must pass fresh CI and review.
+The first remote frontend CI run [failed on WIP regression-test type errors](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37191268179); this is historical, not the result of the later passing snapshot.
+The inference builder reports real model execution and verified downloads; [independent model review is pending](https://github.com/zeeshanhaque21/hefty-search/blob/6d838f7/docs/verification/006-inference-handoff.md).
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 
 ## Explicit limits
