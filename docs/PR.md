@@ -21,11 +21,12 @@ Neither route is replaced with a paid gateway model.
 
 ## Evidence
 
-Frontend typecheck, lint, 93 unit/component tests, and web build passed in the coordinator-run [development gate](docs/verification/002-frontend-gate.md).
+Frontend typecheck, lint, 93 unit/component tests, and web build passed in the coordinator-run [development gate](https://github.com/zeeshanhaque21/hefty-search/blob/71cc194/docs/verification/002-frontend-gate.md).
 Native application build and semantic end-to-end gates remain open.
-Fresh [independent Muse UI review](docs/reviews/001-ui-review.md) is FAIL with nine defects assigned back to Space Bunny.
+Fresh [independent Muse UI review](https://github.com/zeeshanhaque21/hefty-search/blob/71cc194/docs/reviews/001-ui-review.md) is FAIL with nine defects assigned back to Space Bunny.
 The passing frontend tests do not establish real indexing, native IPC, or semantic retrieval.
-The [progress page](docs/progress.html) and [implementation status](docs/STATUS.md) track open gates.
+The first remote frontend CI run [failed on WIP regression-test type errors](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37191268179); the active repair round must pass fresh CI and review.
+The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 
 ## Explicit limits
 

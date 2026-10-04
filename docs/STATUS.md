@@ -40,6 +40,8 @@ The review found broken folder/date scope wiring, stale preview responses, poll-
 Space Bunny is reproducing and repairing all nine findings; fresh re-review remains required.
 Available public reference captures do not match the current opaque browser panel, so visual fidelity remains failed rather than passed.
 The frontend CI workflow checks type safety, lint, tests, and web build only; it does not prove desktop or semantic behavior.
+The first CI run on WIP commit 71cc194 failed on scope regression-test type errors during the active repair round.
+The failure is recorded in docs/verification/003-wip-ci.md and must clear on a completed repair commit.
 
 ## Prepared test data
 
