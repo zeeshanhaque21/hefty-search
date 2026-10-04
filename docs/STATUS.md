@@ -9,6 +9,10 @@ PR #1 now carries follow-up implementation rather than blocking baseline deliver
 Coordinator current-source watcher checks pass the representative real disk edit and eleven-test suite, and actual runtime network-denied cached inference passes one real test.
 The latest user instruction selects Space Bunny subagents, including fresh-context critics; historical Muse blocks are retained as history, not the current model requirement.
 See docs/verification/058-merged-baseline-and-continuation.md for exact evidence and remaining limits.
+The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
+The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
+Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.
+Follow-up implementation remains on PR #1, and every full-app gate below remains open.
 
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
