@@ -396,3 +396,303 @@ fn media_search_result_is_actionable_through_the_real_command() {
     assert_eq!(preview.timestamp_seconds, Some(3.0));
     assert_eq!(std::fs::read(&source).unwrap(), bytes);
 }
+
+/// A timed occurrence's cached transcript must surface in the preview.
+///
+/// The media file row deliberately stores no text, so the spoken words live only
+/// in the encrypted occurrences. `get_preview_impl` built its preview text from
+/// the FILE row alone, so every audio and video preview reported
+/// `textKind: none` and no text, hiding the very transcript the user searched
+/// for and was told had a timestamp.
+///
+/// No ASR runs here and none is claimed: the span is attached through the store,
+/// and this proves the preview READS the cached occurrence correctly. The
+/// read-only WAV is a real copied source file, byte-identical to the original.
+#[test]
+fn preview_surfaces_the_cached_transcript_of_the_requested_occurrence() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (source, original) = write_source(&library, "clip.wav");
+    let canonical = source.canonicalize().unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    state.store.add_folder("rfolder", &library).unwrap();
+    let rid = hefty_search::store::record_id(&canonical);
+    // The file row carries metadata only, by design.
+    state
+        .store
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
+        .unwrap();
+
+    // Two spans plus a textless frame occurrence, so leakage between them is detectable.
+    let span_a = "the delivery contains a blue office chair";
+    let span_b = "invoice arctic four eight two one";
+    state
+        .store
+        .save_occurrences(
+            &rid,
+            &[
+                (
+                    0.0,
+                    3.5,
+                    OccurrenceSecret {
+                        text: span_a.into(),
+                        transcript: true,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    3.5,
+                    8.76,
+                    OccurrenceSecret {
+                        text: span_b.into(),
+                        transcript: true,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    4.0,
+                    4.0,
+                    OccurrenceSecret {
+                        text: String::new(),
+                        transcript: false,
+                        thumbnail: Some(vec![0xAB; 32]),
+                        ..Default::default()
+                    },
+                ),
+            ],
+        )
+        .unwrap();
+    state.refresh_index().unwrap();
+
+    // Occurrence 0: the spoken span must be shown, bounded and labelled Text.
+    let id_a = hefty_search::store::Store::occurrence_id(&rid, 0);
+    let p = hefty_search::commands::get_preview_impl(&state, id_a.clone())
+        .expect("occurrence 0 must resolve");
+    assert_eq!(p.timestamp_seconds, Some(0.0));
+    assert_eq!(
+        p.text.as_deref(),
+        Some(span_a),
+        "the preview must show the cached transcript of the occurrence that was requested"
+    );
+    assert_eq!(
+        p.text_kind,
+        Some(hefty_search::model::PreviewTextKind::Text),
+        "a short cached span must be labelled Text, not None"
+    );
+    assert_eq!(p.truncated, Some(false));
+
+    // Occurrence 1 must show ITS OWN span, never the sibling's.
+    let id_b = hefty_search::store::Store::occurrence_id(&rid, 1);
+    let pb = hefty_search::commands::get_preview_impl(&state, id_b.clone()).unwrap();
+    assert_eq!(pb.timestamp_seconds, Some(3.5));
+    assert_eq!(
+        pb.text.as_deref(),
+        Some(span_b),
+        "a different occurrence must show its own span"
+    );
+    assert!(
+        !pb.text.as_deref().unwrap().contains("blue office chair"),
+        "a span from another occurrence must not leak into this preview"
+    );
+
+    // The textless frame occurrence must not invent speech.
+    let id_f = hefty_search::store::Store::occurrence_id(&rid, 2);
+    let pf = hefty_search::commands::get_preview_impl(&state, id_f.clone()).unwrap();
+    assert_eq!(pf.timestamp_seconds, Some(4.0));
+    assert_eq!(
+        pf.text, None,
+        "a frame occurrence carries no words and must not fabricate any"
+    );
+    assert_eq!(
+        pf.text_kind,
+        Some(hefty_search::model::PreviewTextKind::None)
+    );
+    assert!(
+        pf.thumbnail_url.is_some(),
+        "its sealed frame poster must still be served"
+    );
+
+    // The read-only source was never touched.
+    assert_eq!(
+        std::fs::read(&source).unwrap(),
+        original,
+        "preview must not modify the source"
+    );
+}
+
+/// A long cached span must be bounded by the existing helper and flagged Partial,
+/// without splitting a multi-byte character.
+#[test]
+fn long_cached_transcript_is_bounded_and_flagged_partial() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (source, _) = write_source(&library, "clip.wav");
+    let canonical = source.canonicalize().unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    state.store.add_folder("rfolder", &library).unwrap();
+    let rid = hefty_search::store::record_id(&canonical);
+    state
+        .store
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 90.0),
+            None,
+            None,
+        )
+        .unwrap();
+
+    // Multi-byte characters straddling the limit prove truncation is char-safe.
+    // Comfortably past the backend PREVIEW_TEXT_LIMIT of 8000 characters.
+    let long: String = "é".repeat(9000);
+    let long_len = long.chars().count();
+    state
+        .store
+        .save_occurrences(
+            &rid,
+            &[(
+                0.0,
+                90.0,
+                OccurrenceSecret {
+                    text: long,
+                    transcript: true,
+                    ..Default::default()
+                },
+            )],
+        )
+        .unwrap();
+    state.refresh_index().unwrap();
+
+    let id = hefty_search::store::Store::occurrence_id(&rid, 0);
+    let p = hefty_search::commands::get_preview_impl(&state, id).unwrap();
+    let text = p
+        .text
+        .expect("the cached span must be shown even when long");
+    assert_eq!(
+        p.text_kind,
+        Some(hefty_search::model::PreviewTextKind::Partial)
+    );
+    assert_eq!(p.truncated, Some(true));
+    assert!(
+        text.chars().count() < long_len,
+        "a long span must be bounded"
+    );
+    assert!(
+        !text.contains('\u{FFFD}'),
+        "truncation must not split a character"
+    );
+    assert!(
+        text.chars().all(|c| c == 'é'),
+        "only whole characters may survive"
+    );
+}
+
+/// A non-media record's preview text is unchanged, and a cached transcript is
+/// never invented for a bare file id.
+#[test]
+fn non_media_preview_text_is_unchanged_and_bare_file_id_invents_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (source, _) = write_source(&library, "clip.wav");
+    let canonical = source.canonicalize().unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    state.store.add_folder("rfolder", &library).unwrap();
+    let rid = hefty_search::store::record_id(&canonical);
+    state
+        .store
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
+        .unwrap();
+    state
+        .store
+        .save_occurrences(
+            &rid,
+            &[(
+                0.0,
+                3.0,
+                OccurrenceSecret {
+                    text: "blue office chair".into(),
+                    transcript: true,
+                    ..Default::default()
+                },
+            )],
+        )
+        .unwrap();
+
+    // A bare file id has no single span to show, and no whole-file transcript
+    // aggregation policy exists, so it must report none rather than guess.
+    let bare = hefty_search::commands::get_preview_impl(&state, rid.clone()).unwrap();
+    assert_eq!(
+        bare.text, None,
+        "a whole-file preview must not invent an unbounded aggregation of spans"
+    );
+    assert_eq!(
+        bare.text_kind,
+        Some(hefty_search::model::PreviewTextKind::None)
+    );
+
+    // A plain document is untouched by all of this.
+    let notes = library.join("notes.md");
+    std::fs::write(&notes, "ordinary document text").unwrap();
+    let ncanon = notes.canonicalize().unwrap();
+    let dmeta = RecordMeta {
+        kind: hefty_search::model::MediaKind::Document,
+        state: RecordState::Indexed,
+        size_bytes: 23,
+        modified_unix: 1_700_000_000,
+        folder_id: "rfolder".into(),
+    };
+    let dsecret = RecordSecret {
+        path: ncanon.to_str().unwrap().into(),
+        name: "notes.md".into(),
+        extension: "md".into(),
+        text: "ordinary document text".into(),
+        width: None,
+        height: None,
+        timestamp_seconds: None,
+        ocr: false,
+        warning: None,
+    };
+    let did = hefty_search::store::record_id(&ncanon);
+    state
+        .store
+        .upsert_record(&did, &dmeta, &dsecret, None, None)
+        .unwrap();
+    state.refresh_index().unwrap();
+    let dp = hefty_search::commands::get_preview_impl(&state, did).unwrap();
+    assert_eq!(
+        dp.text.as_deref(),
+        Some("ordinary document text"),
+        "document text must be unchanged"
+    );
+    assert_eq!(
+        dp.text_kind,
+        Some(hefty_search::model::PreviewTextKind::Text)
+    );
+
+    // Refusals still hold for a media occurrence.
+    for bad in [
+        format!("{rid}#9999"),
+        format!("{rid}#-1"),
+        format!("{rid}#abc"),
+    ] {
+        assert!(
+            hefty_search::commands::get_preview_impl(&state, bad.clone()).is_err(),
+            "{bad:?} must still be refused"
+        );
+    }
+}

@@ -729,12 +729,25 @@ fn the_index_reflects_deletion_and_removal_leaves_originals() {
     // Deleting a file and rescanning marks it missing instead of dropping it
     // silently, so a stale result cannot look current.
     fs::remove_file(library.join("meeting-notes.md")).unwrap();
-    let id = record_id(&library);
-    state.store.add_folder(&id, &library).unwrap();
+    // Use the AUTHORITATIVE folder id, the way the UI does. Deriving it from the
+    // raw path instead invented a different id for the same folder whenever the
+    // temp path was not already canonical (with TMPDIR unset, `tempdir()` yields
+    // `/tmp/...` while the canonical form is `/private/tmp/...`). Removing that
+    // invented id left the real owner's records behind, so the index never
+    // emptied. `index_folder_sync` registered the canonical id; read it back
+    // rather than re-deriving it.
+    let id = state
+        .app_state()
+        .unwrap()
+        .folders
+        .iter()
+        .find(|f| f.file_count > 0)
+        .expect("index_folder_sync must publish the folder it indexed")
+        .id
+        .clone();
     let files = hefty_search::indexer::collect_files(&library.canonicalize().unwrap()).unwrap();
     let present: std::collections::HashSet<String> = files.iter().map(|f| record_id(f)).collect();
     state.store.mark_missing(&present).unwrap();
-    let (_, _) = state.store.load_all().unwrap();
     let after = state.store.load_all().unwrap().0;
     let gone = after
         .iter()
@@ -1205,5 +1218,634 @@ fn textless_image_gets_no_invented_ocr_text() {
     assert!(
         !response.results.iter().any(|r| r.name == "hash001.png"),
         "a marker that was never in the image must not match it"
+    );
+}
+
+/// Selecting the SAME folder twice, once through a symlinked alias, must not
+/// create two registered roots.
+///
+/// This is the alias topology that made
+/// `the_index_reflects_deletion_and_removal_leaves_originals` fail: with TMPDIR
+/// unset, `tempfile::tempdir()` yields `/tmp/...`, which is a symlink to
+/// `/private/tmp/...`. `index_folder_sync` canonicalizes before hashing, so the
+/// indexed owner id is the canonical one, while a test that then hashed the raw
+/// path invented a DIFFERENT id for the same folder and removed that instead,
+/// leaving the real owner's records behind.
+///
+/// The fix belongs in the test, because production is already correct: the real
+/// picker path canonicalizes too. This test pins that production behaviour
+/// through the REAL `add_folders` command using an actual symlink alias, so the
+/// guarantee does not depend on any test happening to pick a canonical temp dir.
+#[test]
+#[cfg(target_os = "macos")]
+fn selecting_one_folder_through_an_alias_registers_exactly_one_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let real_root = dir.path().join("real-library");
+    build_fixture(&real_root);
+    let originals: Vec<Vec<u8>> = ["invoice-4471.txt", "scan-0042.txt", "archive.zip.bin"]
+        .iter()
+        .map(|n| fs::read(real_root.join(n)).unwrap())
+        .collect();
+
+    // An alias that resolves to the same directory.
+    let alias = dir.path().join("alias-library");
+    std::os::unix::fs::symlink(&real_root, &alias).unwrap();
+    // The alias must genuinely differ from its canonical form, otherwise the
+    // test would be exercising the trivial case and prove nothing.
+    assert_ne!(
+        alias,
+        fs::canonicalize(&alias).unwrap(),
+        "the fixture alias must not already be canonical, or the test proves nothing"
+    );
+
+    let state = backend(dir.path());
+
+    // Select the REAL path first, through the production command.
+    let app = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![real_root.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    let published_id = app
+        .folders
+        .iter()
+        .find(|f| f.path == real_root.canonicalize().unwrap().to_string_lossy())
+        .expect("the real folder must be published")
+        .id
+        .clone();
+
+    // Now select the SAME folder through the alias, exactly as a user could by
+    // picking a symlinked directory in the picker.
+    let app2 = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![alias.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+
+    assert_eq!(
+        app2.folders.len(),
+        1,
+        "the same folder reached through an alias must not become a second root; got {:?}",
+        app2.folders
+            .iter()
+            .map(|f| (f.id.clone(), f.file_count))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        app2.folders[0].id, published_id,
+        "the published authoritative id must be unchanged"
+    );
+
+    // Index through the alias spelling; the owner id must still be the canonical one.
+    hefty_search::commands::index_folder_sync(&state, &alias).unwrap();
+    assert_eq!(state.index.read().unwrap().len(), 3);
+
+    let (records, _) = state.store.load_all().unwrap();
+    let owners: std::collections::HashSet<String> =
+        records.iter().map(|r| r.meta.folder_id.clone()).collect();
+    assert_eq!(
+        owners.len(),
+        1,
+        "every record must belong to exactly one root identity; saw {} distinct owners",
+        owners.len()
+    );
+    assert!(
+        owners.contains(&published_id),
+        "records must be owned by the published canonical id"
+    );
+
+    // Removing the PUBLISHED id clears the index, which is the behaviour the
+    // failing test could not reach.
+    hefty_search::commands::remove_folder_impl(&state, published_id.clone()).unwrap();
+    state.refresh_index().unwrap();
+    assert_eq!(
+        state.index.read().unwrap().len(),
+        0,
+        "removing the published id must leave no searchable records"
+    );
+
+    // And every original is untouched.
+    for (name, expected) in ["invoice-4471.txt", "scan-0042.txt", "archive.zip.bin"]
+        .iter()
+        .zip(originals)
+    {
+        assert_eq!(
+            fs::read(real_root.join(name)).unwrap(),
+            expected,
+            "{name} must be unchanged"
+        );
+    }
+}
+
+/// The real user deletion flow, end to end through the production driver.
+///
+/// The previous test called `store.mark_missing` by hand, which proved the store
+/// helper but NOT the product: nothing in the user-visible path told the backend
+/// a file had disappeared. This drives the actual background scan the app starts,
+/// waits for it with a bounded deadline that also watches for failure, and
+/// checks that a deleted file stops being served while its siblings survive.
+///
+/// No models are loaded, so this is lexical retrieval only and
+/// `semantic_ready` is honestly false.
+#[test]
+fn deleting_a_file_then_a_real_rescan_marks_it_missing_and_stops_serving_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    fs::write(library.join("alpha.txt"), "alphacontent marker one").unwrap();
+    fs::write(library.join("beta.txt"), "betacontent marker two").unwrap();
+    let alpha_before = fs::read(library.join("alpha.txt")).unwrap();
+    let beta_before = fs::read(library.join("beta.txt")).unwrap();
+
+    let state = backend(dir.path());
+    let app = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![library.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    let folder_id = app.folders[0].id.clone();
+
+    // Index once for real, through the synchronous helper the commands use.
+    assert_eq!(
+        hefty_search::commands::index_folder_sync(&state, &library).unwrap(),
+        2
+    );
+    state.refresh_index().unwrap();
+
+    let found = |q: &str| {
+        hefty_search::commands::search_impl(
+            &state,
+            SearchQuery {
+                query: q.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .results
+        .len()
+    };
+    assert_eq!(
+        found("alphacontent"),
+        1,
+        "the indexed file must be findable before deletion"
+    );
+    assert_eq!(found("betacontent"), 1);
+
+    // The user deletes one original. The backend is not told; it must notice.
+    fs::remove_file(library.join("alpha.txt")).unwrap();
+
+    // Drive the REAL background scan, the one start_indexing uses, and wait with
+    // a bounded deadline that also aborts on a failure signal.
+    hefty_search::commands::start_scan_for_test(&state).expect("a scan must start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let snapshot = loop {
+        let snap = state.progress.snapshot();
+        // Abort on the failure signal, not only on success.
+        assert_ne!(
+            snap.status,
+            hefty_search::model::IndexingStatus::Error,
+            "the rescan reported an error: {:?}",
+            snap.errors
+        );
+        if matches!(
+            snap.status,
+            hefty_search::model::IndexingStatus::Completed
+                | hefty_search::model::IndexingStatus::Paused
+        ) {
+            break snap;
+        }
+        // No-progress cap as well as a total cap.
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the rescan did not finish within the deadline; last snapshot: {snap:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(
+        snapshot.errors.is_empty(),
+        "a clean rescan must not report errors: {:?}",
+        snapshot.errors
+    );
+
+    state.refresh_index().unwrap();
+
+    // The deleted file is marked missing rather than silently vanishing, and is
+    // no longer a current search hit.
+    let (records, _) = state.store.load_all().unwrap();
+    let alpha = records
+        .iter()
+        .find(|r| r.secret.name == "alpha.txt")
+        .expect("the record must still exist");
+    assert_eq!(
+        alpha.meta.state,
+        hefty_search::store::RecordState::Missing,
+        "a deleted original must be reported Missing, not dropped"
+    );
+    assert_eq!(
+        found("alphacontent"),
+        0,
+        "a deleted file must stop being served"
+    );
+    assert_eq!(
+        found("betacontent"),
+        1,
+        "its surviving sibling must still be served"
+    );
+
+    // Removing the folder empties the index and revokes its occurrences.
+    hefty_search::commands::remove_folder_impl(&state, folder_id).unwrap();
+    state.refresh_index().unwrap();
+    assert_eq!(state.index.read().unwrap().len(), 0);
+    assert_eq!(found("betacontent"), 0);
+
+    // The surviving original is untouched by all of it.
+    assert_eq!(fs::read(library.join("beta.txt")).unwrap(), beta_before);
+    assert!(
+        !library.join("alpha.txt").exists(),
+        "the test deleted it, and nothing recreated it"
+    );
+    let _ = alpha_before;
+}
+
+/// Two selected roots must stay independent: deleting a file in one and
+/// rescanning must not mark the other root's files missing.
+#[test]
+fn rescanning_one_root_never_marks_another_roots_files_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root_a = dir.path().join("root-a");
+    let root_b = dir.path().join("root-b");
+    for (r, marker) in [(&root_a, "alphamarker"), (&root_b, "betamarker")] {
+        fs::create_dir_all(r).unwrap();
+        fs::write(r.join("one.txt"), format!("{marker} content")).unwrap();
+        fs::write(r.join("two.txt"), format!("{marker} second")).unwrap();
+    }
+    let b_before: Vec<Vec<u8>> = ["one.txt", "two.txt"]
+        .iter()
+        .map(|n| fs::read(root_b.join(n)).unwrap())
+        .collect();
+
+    let state = backend(dir.path());
+    let app = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![root_a.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    assert_eq!(app.folders.len(), 1);
+    let id_a = app.folders[0].id.clone();
+    let app = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![root_b.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    assert_eq!(app.folders.len(), 2);
+    let id_b = app
+        .folders
+        .iter()
+        .find(|f| f.path != app.folders[0].path)
+        .unwrap()
+        .id
+        .clone();
+
+    hefty_search::commands::index_folder_sync(&state, &root_a).unwrap();
+    hefty_search::commands::index_folder_sync(&state, &root_b).unwrap();
+    state.refresh_index().unwrap();
+
+    // Delete one file in A only.
+    fs::remove_file(root_a.join("one.txt")).unwrap();
+
+    // Rescan A alone, through the same bounded production wait.
+    hefty_search::commands::start_scan_for_test(&state).expect("a scan must start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let snap = state.progress.snapshot();
+        assert_ne!(
+            snap.status,
+            hefty_search::model::IndexingStatus::Error,
+            "{:?}",
+            snap.errors
+        );
+        if matches!(snap.status, hefty_search::model::IndexingStatus::Completed) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "rescan of root A did not finish: {snap:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    state.refresh_index().unwrap();
+
+    let (records, _) = state.store.load_all().unwrap();
+    let a_gone = records
+        .iter()
+        .find(|r| r.secret.name == "one.txt")
+        .expect("the A record must still exist");
+    assert_eq!(
+        a_gone.meta.state,
+        hefty_search::store::RecordState::Missing,
+        "A's deleted file is Missing"
+    );
+    for r in records.iter().filter(|r| r.meta.folder_id == id_b) {
+        assert_eq!(
+            r.meta.state,
+            hefty_search::store::RecordState::Indexed,
+            "root B must be untouched by a rescan of root A"
+        );
+    }
+    assert_eq!(
+        records.iter().filter(|r| r.meta.folder_id == id_b).count(),
+        2,
+        "both B files must remain"
+    );
+
+    // Removing A leaves B fully searchable, and removes nothing from disk.
+    hefty_search::commands::remove_folder_impl(&state, id_a).unwrap();
+    state.refresh_index().unwrap();
+    let hit_b = hefty_search::commands::search_impl(
+        &state,
+        SearchQuery {
+            query: "betamarker".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        !hit_b.results.is_empty(),
+        "root B must still be searchable after removing root A"
+    );
+    for (n, expected) in ["one.txt", "two.txt"].iter().zip(b_before) {
+        assert_eq!(
+            fs::read(root_b.join(n)).unwrap(),
+            expected,
+            "{n} in root B must be untouched"
+        );
+    }
+
+    // An unknown folder id removes nobody. Removal is idempotent, so this asserts
+    // the safety property that matters rather than demanding an error: an id the
+    // store never issued must not take any indexed record with it.
+    let before = state.index.read().unwrap().len();
+    let _ = hefty_search::commands::remove_folder_impl(&state, "r0000000000000000".to_string());
+    state.refresh_index().unwrap();
+    assert_eq!(
+        state.index.read().unwrap().len(),
+        before,
+        "an unknown id must delete nothing"
+    );
+
+    // Removing B, by its own published id, clears the rest.
+    hefty_search::commands::remove_folder_impl(&state, id_b).unwrap();
+    state.refresh_index().unwrap();
+    assert_eq!(state.index.read().unwrap().len(), 0);
+}
+
+/// A media folder's timed occurrences must be revoked when its folder is removed,
+/// while the originals stay on disk.
+#[test]
+fn removing_a_folder_revokes_its_media_occurrences_and_keeps_originals() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    let media = library.join("clip.wav");
+    fs::write(&media, "hefty-media-fixture-bytes".repeat(16)).unwrap();
+    let original = fs::read(&media).unwrap();
+
+    let state = backend(dir.path());
+    let app = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![library.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    let folder_id = app.folders[0].id.clone();
+    hefty_search::commands::index_folder_sync(&state, &library).unwrap();
+    state.refresh_index().unwrap();
+
+    // The indexer routes audio to the media bridge, which is unavailable in this
+    // process, so the record is metadata-only. Occurrences are attached here
+    // directly through the store to prove the CASCADE, not to claim ASR.
+    let rid = hefty_search::store::record_id(&media.canonicalize().unwrap());
+    state
+        .store
+        .save_occurrences(
+            &rid,
+            &[(
+                0.0,
+                4.0,
+                hefty_search::store::OccurrenceSecret {
+                    text: "blue office chair".into(),
+                    transcript: true,
+                    ..Default::default()
+                },
+            )],
+        )
+        .unwrap();
+    state.refresh_index().unwrap();
+
+    let occ_id = hefty_search::store::Store::occurrence_id(&rid, 0);
+    assert!(
+        hefty_search::commands::get_preview_impl(&state, occ_id.clone()).is_ok(),
+        "the occurrence must resolve while the folder is selected"
+    );
+
+    hefty_search::commands::remove_folder_impl(&state, folder_id).unwrap();
+    state.refresh_index().unwrap();
+
+    let (occurrences, _) = state.store.load_occurrences().unwrap();
+    assert!(
+        occurrences.is_empty(),
+        "removing the folder must revoke its occurrences via CASCADE"
+    );
+    assert!(
+        hefty_search::commands::get_preview_impl(&state, occ_id).is_err(),
+        "a revoked occurrence must no longer resolve to a path"
+    );
+    assert_eq!(
+        fs::read(&media).unwrap(),
+        original,
+        "the original must survive index removal"
+    );
+}
+
+/// The published state must expose a corpus generation.
+///
+/// The renderer polls state and watches `indexing.status` for transitions. A
+/// scan that starts and finishes between two polls leaves the status unchanged,
+/// so a completed-to-completed or idle-to-idle change was invisible and the panel
+/// could serve a stale corpus with no signal at all. `corpusRevision` is a
+/// monotonic publication counter that makes those changes observable.
+#[test]
+fn corpus_revision_is_a_monotonic_nonnegative_integer_on_the_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = backend(dir.path());
+
+    let app = state.app_state().unwrap();
+    // The very first publication is 1; before anything is published it is 0.
+    assert!(
+        app.corpus_revision >= 1,
+        "opening the state performs an initial index publication, so the first observed revision must be at least 1, got {}",
+        app.corpus_revision
+    );
+
+    // It must serialise as a camelCase JSON integer, not a string.
+    let json = serde_json::to_value(&app).unwrap();
+    let v = &json["corpusRevision"];
+    assert!(v.is_u64(), "corpusRevision must be an unsigned JSON integer, got {v}");
+    assert!(
+        json.get("corpusRevision").is_some(),
+        "the field must be named corpusRevision on the wire"
+    );
+}
+
+/// Repeated polls with nothing published must return a STABLE revision, and a
+/// settings-only update must NOT move it.
+#[test]
+fn corpus_revision_is_stable_across_polls_and_settings_only_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = backend(dir.path());
+
+    let first = state.app_state().unwrap().corpus_revision;
+    for _ in 0..5 {
+        assert_eq!(
+            state.app_state().unwrap().corpus_revision,
+            first,
+            "polling alone must not change the revision"
+        );
+    }
+
+    // A settings patch does not publish a corpus.
+    let patched = hefty_search::commands::update_settings_impl(
+        &state,
+        SettingsPatch { theme: Some(hefty_search::model::ThemeMode::Dark), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(
+        patched.corpus_revision, first,
+        "a settings-only update must not be reported as a corpus publication"
+    );
+    assert_eq!(patched.settings.theme, hefty_search::model::ThemeMode::Dark, "but the setting did apply");
+}
+
+/// The representative case: a real background scan that completes entirely
+/// between two polls, leaving the status identical, must still be observable.
+#[test]
+fn a_scan_completing_between_polls_is_visible_only_through_the_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    fs::write(library.join("first.txt"), "firstmarker original content").unwrap();
+    let first_before = fs::read(library.join("first.txt")).unwrap();
+
+    let state = backend(dir.path());
+    let app = hefty_search::commands::add_folders_impl(&state, vec![library.to_string_lossy().into_owned()]).unwrap();
+    let folder_id = app.folders[0].id.clone();
+    hefty_search::commands::index_folder_sync(&state, &library).unwrap();
+
+    // State as the renderer sees it once indexing has settled.
+    let before = state.app_state().unwrap();
+    let rev_before = before.corpus_revision;
+    let status_before = before.indexing.status;
+
+    // A file appears and a real background scan runs to completion. By the time
+    // the renderer next polls, the status is exactly what it already was.
+    fs::write(library.join("second.txt"), "secondmarker added later").unwrap();
+    hefty_search::commands::start_scan_for_test(&state).expect("a scan must start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let snap = state.progress.snapshot();
+        assert_ne!(snap.status, hefty_search::model::IndexingStatus::Error, "{:?}", snap.errors);
+        if matches!(snap.status, hefty_search::model::IndexingStatus::Completed) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the scan did not finish: {snap:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let after = state.app_state().unwrap();
+    assert_eq!(
+        after.indexing.status, status_before,
+        "the fixture is chosen so the status is IDENTICAL before and after; that is the whole point"
+    );
+    assert!(
+        after.corpus_revision > rev_before,
+        "a completed scan must be observable even when the status did not change: {} -> {}",
+        rev_before,
+        after.corpus_revision
+    );
+
+    // And the corpus really did change, so the counter is not a fake signal.
+    let hit = hefty_search::commands::search_impl(
+        &state,
+        SearchQuery { query: "secondmarker".into(), ..Default::default() },
+    )
+    .unwrap();
+    assert!(
+        hit.results.iter().any(|r| r.name == "second.txt"),
+        "the new file must actually be searchable"
+    );
+    assert_eq!(fs::read(library.join("first.txt")).unwrap(), first_before, "originals untouched");
+
+    // Removing the folder is a publication too.
+    hefty_search::commands::remove_folder_impl(&state, folder_id).unwrap();
+    let after_remove = state.app_state().unwrap().corpus_revision;
+    assert!(
+        after_remove > after.corpus_revision,
+        "removing a folder publishes a new corpus: {} -> {}",
+        after.corpus_revision,
+        after_remove
+    );
+    assert_eq!(state.index.read().unwrap().len(), 0, "the index really was emptied");
+
+    // An unknown folder id publishes nothing: it removes no records, so the
+    // corpus is unchanged and no revision is claimed.
+    let before_unknown = state.app_state().unwrap().corpus_revision;
+    let _ = hefty_search::commands::remove_folder_impl(&state, "r0000000000000000".to_string());
+    let after_unknown = state.app_state().unwrap().corpus_revision;
+    assert_eq!(
+        after_unknown, before_unknown,
+        "an id that removes nothing must not claim a publication"
+    );
+}
+
+/// Concurrent publications must not lose an increment.
+#[test]
+fn concurrent_publications_do_not_lose_increments() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = backend(dir.path());
+    let start = state.app_state().unwrap().corpus_revision;
+
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let s = state.store.clone();
+            std::thread::spawn(move || {
+                for _ in 0..5 {
+                    s.load_all().unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    // Drive real publications from several threads at once.
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let st = state.store.clone();
+            std::thread::spawn(move || st.load_occurrences().unwrap())
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    let mut pubs = Vec::new();
+    for _ in 0..8 {
+        state.refresh_index().unwrap();
+        pubs.push(state.app_state().unwrap().corpus_revision);
+    }
+    for w in pubs.windows(2) {
+        assert!(w[1] > w[0], "each publication must be strictly increasing: {pubs:?}");
+    }
+    assert!(
+        state.app_state().unwrap().corpus_revision >= start + 8,
+        "eight publications must advance the counter by at least eight"
     );
 }

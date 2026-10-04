@@ -163,16 +163,37 @@ pub fn get_preview_impl(state: &Backend, result_id: String) -> Result<PreviewPay
         }
     }
 
-    let (text, text_kind, truncated) = if record.secret.text.trim().is_empty() {
-        (None, Some(PreviewTextKind::None), false)
-    } else {
-        let (t, cut) = crate::search::preview_text(&record.secret.text);
-        let kind = if cut {
-            PreviewTextKind::Partial
-        } else {
-            PreviewTextKind::Text
-        };
-        (Some(t), Some(kind), cut)
+    // Preview text. For a media occurrence the words live in the encrypted
+    // occurrence, not in the file row: the file row is deliberately empty so the
+    // same words cannot match twice, once as a whole file and once per span.
+    // Reading only the file row therefore reported `none` for every audio and
+    // video hit, hiding the transcript the user had just matched. The occurrence
+    // is read through the same trusted resolver that already validated the id,
+    // and it is the cached span, so no ASR runs for a preview.
+    //
+    // A bare file id has no single span and there is no defined whole-file
+    // aggregation policy, so it reports none rather than inventing one.
+    let occurrence_text = occurrence_transcript(state, &result_id);
+    let (text, text_kind, truncated) = match occurrence_text {
+        Some(span) => {
+            let (t, cut) = crate::search::preview_text(&span);
+            let kind = if cut {
+                PreviewTextKind::Partial
+            } else {
+                PreviewTextKind::Text
+            };
+            (Some(t), Some(kind), cut)
+        }
+        None if !record.secret.text.trim().is_empty() => {
+            let (t, cut) = crate::search::preview_text(&record.secret.text);
+            let kind = if cut {
+                PreviewTextKind::Partial
+            } else {
+                PreviewTextKind::Text
+            };
+            (Some(t), Some(kind), cut)
+        }
+        None => (None, Some(PreviewTextKind::None), false),
     };
 
     let mut details = vec![PreviewDetail {
@@ -567,6 +588,28 @@ fn created_at_for(record: &Record) -> Option<String> {
     record.secret.timestamp_seconds.map(|t| iso8601(t as i64))
 }
 
+/// The cached transcript span of the occurrence this result id names.
+///
+/// Reuses the SAME parser the action resolver and the protocol use, so there is
+/// no second ordinal grammar to drift. The occurrence rows are read from the
+/// encrypted store; nothing here runs ASR, decodes a container, or opens a
+/// media file. `None` means "this id names no cached span", which covers a bare
+/// file id, a frame occurrence with no words, and an unreadable row.
+fn occurrence_transcript(state: &Backend, result_id: &str) -> Option<String> {
+    let (record_id, ordinal) = split_occurrence_id(result_id)?;
+    let (occurrences, _) = state.store.load_occurrences().ok()?;
+    let occ = occurrences
+        .iter()
+        .find(|o| o.record_id == record_id && o.ordinal == ordinal)?;
+    let text = occ.secret.text.trim();
+    // A frame occurrence legitimately carries no words; that is not an error.
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
 /// The sealed frame JPEG for an occurrence, as a bounded data URL.
 fn occurrence_thumbnail_data_url(state: &Backend, result_id: &str) -> Option<String> {
     use base64::engine::general_purpose::STANDARD as B64;
@@ -590,6 +633,15 @@ fn occurrence_thumbnail_data_url(state: &Backend, result_id: &str) -> Option<Str
 /// resolves an id through the identical rules instead of re-implementing them.
 pub(crate) fn split_occurrence_id_for_protocol(id: &str) -> Option<(String, u32)> {
     split_occurrence_id(id)
+}
+
+/// Start the background scan the way the app does.
+///
+/// Exposed so an end-to-end test can drive the REAL production driver rather than
+/// reimplementing it. The reconciliation of deleted files lives in the scan
+/// itself, so only the real driver can prove it.
+pub fn start_scan_for_test(state: &Backend) -> Result<()> {
+    start_scan(state)
 }
 
 fn start_scan(state: &Backend) -> Result<()> {

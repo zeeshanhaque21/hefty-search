@@ -488,8 +488,10 @@ fn run_scan(
     }
 
     // Files that vanished since the last scan become Missing rather than
-    // silently disappearing from the index.
-    if let Err(e) = store.mark_missing(&present) {
+    // silently disappearing from the index. Scoped to THIS root: `present` only
+    // ever lists this folder's files, so reconciling globally would mark every
+    // other selected folder's records missing.
+    if let Err(e) = store.mark_missing_in_folder(Some(&folder_id_for(root)), &present) {
         progress.push_issue(root, &e);
     }
 

@@ -183,6 +183,50 @@ describe('scalar-argument envelopes', () => {
     expect(call?.args).toEqual({ folderId: 'folder-under-test' });
   });
 
+  /**
+   * `get_preview` now answers with the occurrence offset and the sealed frame
+   * beside the source URL. Both are additive optional fields on the same command
+   * with the same envelope: the adapter must hand them on untouched rather than
+   * re-deriving, renaming or validating them, so what the backend measured is
+   * what the player seeks to and what it shows.
+   */
+  it('hands back the occurrence offset and sealed frame unparsed', async () => {
+    const sealedFrame = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ';
+    invoke.mockImplementation(async () => ({
+      id: 'fixture-7',
+      path: '/fixtures/Movies/Trips/sunset-clip.mov',
+      name: 'sunset-clip.mov',
+      kind: 'video',
+      // A timed id: the occurrence separator must survive as `%23`, undecoded.
+      localUrl: 'hefty-media://localhost/abc123%230',
+      timestampSeconds: 7.5,
+      thumbnailUrl: sealedFrame,
+    }));
+
+    const preview = await tauriBackend.getPreview('fixture-7');
+
+    expect(preview.timestampSeconds).toBe(7.5);
+    expect(preview.thumbnailUrl).toBe(sealedFrame);
+    expect(preview.localUrl).toBe('hefty-media://localhost/abc123%230');
+  });
+
+  it('leaves the offset and the frame absent rather than inventing zeroes', async () => {
+    invoke.mockImplementation(async () => ({
+      id: 'fixture-8',
+      path: '/fixtures/Documents/Inbox/voice-memo-bridge.m4a',
+      name: 'voice-memo-bridge.m4a',
+      kind: 'audio',
+      localUrl: 'hefty-media://localhost/fixture-8',
+    }));
+
+    const preview = await tauriBackend.getPreview('fixture-8');
+
+    // Absent means the index recorded no occurrence. A `0` here would be a seek
+    // the backend never asked for.
+    expect(preview.timestampSeconds).toBeUndefined();
+    expect(preview.thumbnailUrl).toBeUndefined();
+  });
+
   it('passes paths as a named argument', async () => {
     const [call] = await capture([() => tauriBackend.addFolders(['/tmp/a', '/tmp/b'])]);
 

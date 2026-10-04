@@ -7,7 +7,8 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
-Disjoint Space Bunny media-protocol, frontend playback, and native metadata transport-proof lanes continue; fresh Muse digest review is rate-limited without a verdict.
+Coordinator media helper, browser playback, and production-wrapper transport gates pass; fresh Muse reviews remain rate-limited without verdicts.
+Disjoint Space Bunny production-dispatch admission and backend/frontend corpus-revision lanes are active.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -26,15 +27,16 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Coordinator 174 tests + nine E2E pass; expanded metadata and helper typecheck repaired; Muse blocked | Coordinator / blocked Muse |
-| Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
+| Frontend and desktop search UX | Coordinator 209 tests + twelve E2E pass before corpus-revision work; Muse blocked | Coordinator / blocked Muse |
+| Tauri backend and encrypted index | Coordinator 163 unit + twenty indexing tests pass; scoped rescan and removal repairs verified | Coordinator / blocked Muse |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
-| Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
+| Integration and native macOS validation | Coordinator 28 production-wrapper tests and six namespace tests pass; native app validation pending | Coordinator / blocked Muse |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
-| Timestamped media indexing/search | Timed retrieval/resolver repair reported; URI success path fails; fresh diagnostic spike active | Space Bunny backend |
+| Timestamped media indexing/search | Coordinator real-WAV helper bytes/ranges, selected transcript and persistence gates pass; dispatch admission repair active | Space Bunny protocol |
 | Model loading latency | Coordinator pinned input, 56 ordinary tests and cache controls pass; FFI reviewer rate-limited and app timing open | Coordinator / blocked Muse |
-| Media preview UI | Timestamped source URL, poster, and browser playback/seek integration active; native protocol acceptance pending | Space Bunny UI |
-| Media metadata transport | Production preview wrapper proof and possible scalar-handler probe gap reproduction active | Space Bunny harness |
+| Media preview UI | Coordinator real browser decoding/seek and compact preview checks pass; native playback remains open | Coordinator / blocked Muse |
+| Media metadata transport | Unknown-handler gap reproduced and repaired; coordinator nineteen transport + nine media cases pass | Coordinator / blocked Muse |
+| Corpus publication freshness | Additive process-lifetime revision and scope-safe same-status refresh active; watchers remain unimplemented | Space Bunny backend/UI |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -84,6 +86,9 @@ The frontend owner is now implementing media URL vetting, cached poster use, and
 That browser lane does not establish native protocol or rendered desktop acceptance.
 The coordinator found a possible unknown-handler false-positive in the existing scalar transport tests and assigned a disjoint production-wrapper media probe.
 Its source-level hypothesis, owned paths, and proof boundaries are recorded in docs/verification/038-media-transport-probe-assignment.md.
+Current coordinator browser playback, backend protocol/rescan, and repaired transport evidence supersedes earlier failed helper states in docs/verification/039 through 041.
+Production thread admission still needs repair even though helper byte serving passes.
+The additional corpus-publication signal and dispatch assignments are in docs/verification/042-corpus-revision-and-dispatch-assignment.md.
 
 ## Backend handoff
 

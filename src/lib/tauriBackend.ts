@@ -93,20 +93,16 @@ export const tauriBackend: Backend = {
   getModelStatus: () => call<ModelStatus>('get_model_status'),
   prepareModels: () => call<ModelStatus>('prepare_models'),
 
-  // KNOWN GAP, backend-owned. `commands::update_settings` deserializes a FULL
-  // `Settings` struct with no per-field `#[serde(default)]`, so any partial
-  // update is rejected at the argument parser before the handler runs. Proved
-  // natively: "missing field `reducedMotion`". See
-  // .local/frontend-ipc/handoff.json.
+  // `commands::update_settings` takes a typed `SettingsPatch` whose fields are
+  // all optional, so the partial is forwarded unchanged and the backend preserves
+  // every omitted value under the lock that owns settings. Proven natively
+  // against the real command wrappers in
+  // scripts/verification/ipc-probe/tests/transport.rs; see the frontend half of
+  // that contract in tests/ui/tauriBackend.test.ts.
   //
-  // Deliberately NOT worked around with get_state + full merge on the frontend:
-  // that races the backend's authoritative settings and can silently drop a
-  // concurrent change. The correct fix is a typed partial patch applied
-  // atomically under the lock that owns settings, on the backend.
-  //
-  // The adapter still forwards the partial unchanged: that is the shape the
-  // backend patch will accept, and it keeps the gap visible rather than
-  // half-masking it.
+  // This deliberately does NOT fetch `get_state` and re-send a full object to
+  // patch one field: that would race the backend's authoritative settings and
+  // could silently drop a concurrent change.
   updateSettings: async (settings: Partial<Settings>) => {
     const state = await call<AppState>('update_settings', { settings });
     return state.settings;

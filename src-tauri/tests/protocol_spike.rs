@@ -178,12 +178,12 @@ fn guard_token(state: &AppState, id: &str) -> String {
     ) {
         return "kind_not_media".into();
     }
-    if split.is_some() {
+    if let Some((_, ordinal_text)) = split {
         let occs = match state.store.load_occurrences() {
             Ok((o, _)) => o,
             Err(_) => return "load_occurrences_failed".into(),
         };
-        let ordinal: u32 = match split.unwrap().1.parse() {
+        let ordinal: u32 = match ordinal_text.parse() {
             Ok(o) => o,
             Err(_) => return "ordinal_unparsable".into(),
         };
@@ -264,12 +264,18 @@ fn header(resp: &tauri::http::Response<Vec<u8>>, name: &str) -> Option<String> {
 fn production_registers_the_same_scheme_and_the_same_helper() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
         .expect("lib.rs must be readable");
+    // Compared with whitespace collapsed, because rustfmt reflows this call and
+    // a formatting change is not a behaviour change.
+    let flat: String = lib.split_whitespace().collect::<Vec<_>>().join(" ");
+    let registers = flat.contains("register_asynchronous_uri_scheme_protocol(")
+        && flat.contains("media::MEDIA_SCHEME,");
     assert!(
-        lib.contains("register_asynchronous_uri_scheme_protocol(media::MEDIA_SCHEME"),
+        registers,
         "the production builder must register the media scheme on the same constant the tests use"
     );
     assert!(
-        lib.contains("media::serve_media(&store, &request)"),
+        flat.contains("media::serve_media( &store, &request)")
+            || flat.contains("media::serve_media(&store, &request)"),
         "production must call the exact helper the tests exercised, not a copy"
     );
     // No port, no listener, no daemon: byte serving stays in-process.

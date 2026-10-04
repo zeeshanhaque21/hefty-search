@@ -289,6 +289,17 @@ test('the media preview fits the native 720x460 window', async ({ page }) => {
   });
   expect(onTop, 'the video is hit testable at its own centre').toBe(true);
 
+  // The caption naming the seeked position has to be visible without scrolling.
+  // A video sized off the viewport rather than off the space it was given pushed
+  // it out of the preview body entirely while every other assertion still passed.
+  const caption = page.locator('.media-caption');
+  await expect(caption).toBeVisible();
+  const captionBox = await caption.boundingBox();
+  const bodyBox = await page.locator('.preview-body').boundingBox();
+  expect(captionBox!.y + captionBox!.height, 'the caption clears the preview body').toBeLessThanOrEqual(
+    bodyBox!.y + bodyBox!.height,
+  );
+
   // The close control is what both Escape and the mouse need.
   const close = page.getByRole('button', { name: 'Close preview' });
   await expect(close).toBeVisible();

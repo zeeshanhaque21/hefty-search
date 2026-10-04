@@ -21,11 +21,82 @@ fn app(dir: &tempfile::TempDir) -> tauri::App<tauri::test::MockRuntime> {
     probe::build_app(dir.path().join("index"), dir.path().join("models"))
 }
 
+/// Scratch temp dir inside the project, never the global temp dir.
+fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir_in(probe::scratch_root()).unwrap()
+}
+
+/// Asserts an error is a TYPED backend `HeftyError`, not a dispatch miss.
+///
+/// This is the distinction the harness used to blur. Three different failures
+/// all arrive as `Err`, and only one of them means the command ran:
+/// - command lookup miss: "Command X not found" (no handler ran)
+/// - argument binding miss: "invalid args ..." (handler did not run)
+/// - handler error: a serialized `HeftyError` object with `kind` and `action`
+///
+/// Only the third proves the payload bound and production code executed, so
+/// every binder assertion below goes through this helper rather than matching
+/// on a substring of the rendered message.
+fn assert_typed_handler_error(err: &Value, context: &str) {
+    let obj = err.as_object().unwrap_or_else(|| {
+        panic!("{context}: expected a serialized HeftyError object, got: {err}")
+    });
+
+    for field in ["kind", "message", "action"] {
+        assert!(
+            obj.get(field)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty()),
+            "{context}: a typed HeftyError must carry a non-empty `{field}`, got: {err}"
+        );
+    }
+    assert!(
+        !obj.contains_key("__unknownCommand"),
+        "{context}: unexpected sentinel in backend error: {err}"
+    );
+
+    let rendered = err.to_string();
+    assert!(
+        !rendered.contains("Command ") && !rendered.contains("not found"),
+        "{context}: this must be a handler error, not a command-lookup miss: {rendered}"
+    );
+    assert!(
+        !rendered.contains("invalid args") && !rendered.contains("missing"),
+        "{context}: this must be a handler error, not an argument-binding miss: {rendered}"
+    );
+}
+
+/// Deliberate negative control: a command name that genuinely does not exist.
+///
+/// Without this, "the error is not a lookup miss" is an assertion that could
+/// never fail, because the harness would have to be wrong in exactly the way
+/// that makes the assertion true. This proves the assertion has teeth by
+/// showing what the lookup miss actually looks like on this runtime.
+#[test]
+fn an_unregistered_command_reports_a_lookup_miss() {
+    let dir = scratch();
+    let app = app(&dir);
+
+    let err = probe::invoke(
+        &app,
+        "getPreview_frontend_style_name",
+        json!({ "resultId": "x" }),
+    )
+    .expect_err("an unregistered command must not succeed");
+
+    let rendered = err.to_string();
+    println!("unknown command rejected: {rendered}");
+    assert!(
+        rendered.contains("not found"),
+        "expected a command-lookup miss, got: {rendered}"
+    );
+}
+
 /// The representative deliverable: a REAL captured search payload, replayed
 /// through production command deserialization, must reach the real handler.
 #[test]
 fn captured_search_payload_reaches_the_handler() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     let (cmd, args) = probe::captured_call("search");
@@ -47,7 +118,7 @@ fn captured_search_payload_reaches_the_handler() {
 
 #[test]
 fn captured_image_search_payload_reaches_the_handler() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     let (cmd, args) = probe::captured_call("imageSearch");
@@ -67,25 +138,169 @@ fn captured_image_search_payload_reaches_the_handler() {
     }
 }
 
+/// The captured `getPreview` envelope must reach the real handler.
+///
+/// The captured id is `result-under-test`, which is absent from an empty index,
+/// so the handler MUST return its own typed `NotFound` error. Previously this
+/// case only asserted the absence of a parse failure, which an unregistered
+/// command also satisfies; the assertion now requires a real backend error
+/// object, so it fails loudly if `get_preview` is ever dropped from
+/// `generate_handler!`.
 #[test]
-fn captured_scalar_envelopes_bind() {
-    let dir = tempfile::tempdir().unwrap();
+fn captured_get_preview_envelope_binds_and_reaches_the_handler() {
+    let dir = scratch();
+    let app = app(&dir);
 
-    for key in ["getPreview", "removeFolder"] {
-        let app = app(&dir);
-        let (cmd, args) = probe::captured_call(key);
-        let result = probe::invoke(&app, &cmd, args);
-        println!("{key} -> {cmd}: handler reached");
-        // These commands run for real against an empty index, so a handler-level
-        // outcome is expected. What matters is that the named argument bound.
-        if let Err(err) = result {
-            let rendered = err.to_string();
-            assert!(
-                !rendered.contains("invalid args"),
-                "{key} named argument must bind, got: {rendered}"
-            );
-        }
+    let (cmd, args) = probe::captured_call("getPreview");
+    let err = probe::invoke(&app, &cmd, args)
+        .expect_err("an unknown result id must produce a handler error");
+
+    assert_typed_handler_error(&err, "captured get_preview");
+    assert_eq!(
+        err["kind"], "notFound",
+        "the backend's own resolution failure must be surfaced: {err}"
+    );
+    assert_eq!(
+        err["message"], "That result is no longer in the index",
+        "this must be the real backend message, not a harness string: {err}"
+    );
+    assert_eq!(
+        err["detail"], "id=result-under-test",
+        "the captured id must have reached the resolver intact: {err}"
+    );
+}
+
+/// `get_preview`'s argument name is `resultId`, not `id`.
+///
+/// This is the negative control for the case above: the ONLY difference is the
+/// argument name, and it must fail at the argument parser while naming the
+/// argument the handler wanted. A command-lookup miss would not name it.
+#[test]
+fn get_preview_rejects_the_wrong_argument_name_at_the_parser() {
+    let dir = scratch();
+    let app = app(&dir);
+
+    let err = probe::invoke(&app, "get_preview", json!({ "id": "result-under-test" }))
+        .expect_err("`id` must not bind to `result_id`");
+
+    let rendered = err.to_string();
+    println!("get_preview (wrong arg name) rejected: {rendered}");
+    assert!(
+        rendered.contains("resultId"),
+        "the parser must name the argument it could not find, got: {rendered}"
+    );
+    assert!(
+        !rendered.contains("not found"),
+        "this must be an argument-binding failure, not a lookup miss: {rendered}"
+    );
+}
+
+/// The captured `removeFolder` envelope must reach the real handler.
+///
+/// Removing an unknown folder is a legitimate no-op at the store layer, so the
+/// handler succeeds and returns the full authoritative `AppState`. That success
+/// is the proof: a lookup miss or a binding miss could not produce it.
+#[test]
+fn captured_remove_folder_envelope_binds_and_returns_state() {
+    let dir = scratch();
+    let app = app(&dir);
+
+    let (cmd, args) = probe::captured_call("removeFolder");
+    let state = probe::invoke(&app, &cmd, args).unwrap_or_else(|e| {
+        panic!("captured remove_folder envelope must bind and run: {e}");
+    });
+
+    assert!(
+        state.is_object(),
+        "remove_folder must return the AppState object"
+    );
+    for key in ["folders", "indexing", "models", "settings", "errors"] {
+        assert!(
+            state.get(key).is_some(),
+            "the real handler returns the full AppState, so `{key}` must be present: {state}"
+        );
     }
+    assert_eq!(
+        state["folders"].as_array().map(Vec::len),
+        Some(0),
+        "removing an unknown folder must leave the library empty, not fabricate one: {state}"
+    );
+}
+
+/// The counterpart positive control: removing a folder that really IS in the
+/// index must change the handler's answer. Together with the no-op case above,
+/// this shows the captured envelope reaches a handler whose behaviour depends on
+/// the argument, which no error string alone could demonstrate.
+#[test]
+fn captured_remove_folder_envelope_acts_on_the_named_folder() {
+    let dir = scratch();
+
+    let (cmd, args) = probe::captured_call("removeFolder");
+    let captured_id = args["folderId"]
+        .as_str()
+        .expect("the captured removeFolder envelope names a folderId")
+        .to_string();
+
+    let library = dir.path().join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let original = library.join("notes.md");
+    std::fs::write(&original, "groceries milk bread").unwrap();
+    let canonical = library.canonicalize().unwrap();
+
+    let other = dir.path().join("other-library");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("other.md"), "unrelated content").unwrap();
+    let other_canonical = other.canonicalize().unwrap();
+    let other_id = hefty_search::store::record_id(&other_canonical);
+
+    // TWO real folders, keyed one by the CAPTURED id and one by its real derived
+    // id. Seeded through the real store on the index dir the probe app then
+    // opens. The seed deliberately does NOT go through IPC: `add_folders` is not
+    // part of this harness's handler set, and claiming an IPC round trip that
+    // did not happen would be a false proof.
+    //
+    // Using the captured id as a store key is a harness seeding choice, stated
+    // plainly: `Store::add_folder` takes the id as data, and the point here is
+    // which row the captured envelope's argument selects. Deriving the id
+    // instead would only prove that removing an ABSENT id is a no-op, which the
+    // case above already covers.
+    let seed = hefty_search::state::AppState::open_for_test(
+        dir.path().join("index"),
+        dir.path().join("models"),
+        42,
+    )
+    .unwrap();
+    seed.store
+        .add_folder(&captured_id, &canonical)
+        .expect("seed the real store with the captured folder id");
+    seed.store
+        .add_folder(&other_id, &other_canonical)
+        .expect("seed the real store with a second folder");
+    drop(seed);
+
+    let app = app(&dir);
+
+    let state = probe::invoke(&app, &cmd, args).unwrap_or_else(|e| {
+        panic!("captured remove_folder must bind and run: {e}");
+    });
+    let folders = state["folders"].as_array().expect("folders array");
+    let ids: Vec<&str> = folders.iter().filter_map(|f| f["id"].as_str()).collect();
+    println!("remove_folder (captured id vs real id) folders now: {ids:?}");
+
+    assert!(
+        !ids.contains(&captured_id.as_str()),
+        "the captured folderId must have selected and removed its own row: {state}"
+    );
+    assert_eq!(
+        ids,
+        vec![other_id.as_str()],
+        "exactly the row the argument named must go; the other folder must survive: {state}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&original).unwrap(),
+        "groceries milk bread",
+        "removing a folder from the index must never delete the original file"
+    );
 }
 
 /// Positive binder proof that `rename_file`'s two named arguments both bind.
@@ -93,21 +308,55 @@ fn captured_scalar_envelopes_bind() {
 /// This is TRANSPORT ONLY. It does not prove the rename UX works end to end.
 #[test]
 fn captured_rename_file_named_arguments_bind() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     let (cmd, args) = probe::captured_call("renameFile");
-    match probe::invoke(&app, &cmd, args) {
-        Ok(state) => panic!("expected a handler error for an unknown result id, got: {state}"),
-        Err(err) => {
-            let rendered = err.to_string();
-            println!("rename_file (captured) handler error: {rendered}");
-            assert!(
-                !rendered.contains("missing") && !rendered.contains("invalid args"),
-                "both named arguments must bind; this looks like a parse failure: {rendered}"
-            );
-        }
-    }
+    let err = probe::invoke(&app, &cmd, args).expect_err(
+        "the captured result id is not in an empty index, so a handler error is expected",
+    );
+
+    println!("rename_file (captured) handler error: {err}");
+    assert_typed_handler_error(&err, "captured rename_file");
+    assert_eq!(
+        err["kind"], "notFound",
+        "both named arguments bound and the real resolver ran: {err}"
+    );
+    // BOTH arguments must have bound: `newName` is only read after `resultId`
+    // resolves, so a payload missing either fails at the parser and never
+    // produces this backend error.
+    assert_eq!(
+        err["detail"], "id=result-under-test",
+        "the captured resultId must reach the resolver intact: {err}"
+    );
+}
+
+/// Negative control for the two-argument case: renaming with only `resultId` must
+/// fail at the ARGUMENT PARSER naming `newName`, which is a different failure
+/// from the typed `NotFound` above and can only be produced by a registered
+/// command.
+#[test]
+fn rename_file_rejects_a_missing_new_name_at_the_parser() {
+    let dir = scratch();
+    let app = app(&dir);
+
+    let err = probe::invoke(
+        &app,
+        "rename_file",
+        json!({ "resultId": "result-under-test" }),
+    )
+    .expect_err("`newName` is required and must not be defaulted");
+
+    let rendered = err.to_string();
+    println!("rename_file (missing newName) rejected: {rendered}");
+    assert!(
+        rendered.contains("newName"),
+        "the parser must name the missing argument, got: {rendered}"
+    );
+    assert!(
+        !rendered.contains("\"kind\""),
+        "this must be a binding failure, not a handler error: {rendered}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -117,7 +366,7 @@ fn captured_rename_file_named_arguments_bind() {
 
 #[test]
 fn legacy_flat_spread_search_is_rejected() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     let err = probe::invoke(&app, "search", probe::legacy_flat_spread_search_payload())
@@ -133,11 +382,15 @@ fn legacy_flat_spread_search_is_rejected() {
 
 #[test]
 fn legacy_flat_spread_image_search_is_rejected() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
-    let err = probe::invoke(&app, "image_search", probe::legacy_flat_spread_image_search_payload())
-        .expect_err("flat-spread image_search must NOT deserialize into `request: ImageSearchQuery`");
+    let err = probe::invoke(
+        &app,
+        "image_search",
+        probe::legacy_flat_spread_image_search_payload(),
+    )
+    .expect_err("flat-spread image_search must NOT deserialize into `request: ImageSearchQuery`");
 
     let rendered = err.to_string();
     println!("image_search (legacy flat spread) rejected: {rendered}");
@@ -149,7 +402,7 @@ fn legacy_flat_spread_image_search_is_rejected() {
 
 #[test]
 fn unknown_argument_name_is_still_rejected() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     // Guards against "fixing" the envelope by inventing a Rust field instead of
@@ -166,7 +419,7 @@ fn unknown_argument_name_is_still_rejected() {
 /// silently-empty results with no explanation. This is NOT a feature pass.
 #[test]
 fn screen_capture_is_reported_as_unsupported_warning() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     let response = probe::invoke(
@@ -208,7 +461,7 @@ fn screen_capture_is_reported_as_unsupported_warning() {
 /// fields it omitted.
 #[test]
 fn captured_partial_settings_payload_is_accepted_and_preserves_omitted_fields() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     // Seed NON-DEFAULT values first. Omitted-value preservation is only
@@ -248,7 +501,10 @@ fn captured_partial_settings_payload_is_accepted_and_preserves_omitted_fields() 
 
     // The response is the full authoritative AppState, not just the patch.
     for key in ["folders", "indexing", "models", "settings", "errors"] {
-        assert!(state.get(key).is_some(), "AppState must carry `{key}`, got: {state}");
+        assert!(
+            state.get(key).is_some(),
+            "AppState must carry `{key}`, got: {state}"
+        );
     }
 
     // It persists: reopening the same index dir must observe the patch.
@@ -258,26 +514,36 @@ fn captured_partial_settings_payload_is_accepted_and_preserves_omitted_fields() 
         after["settings"]["theme"], "dark",
         "the patch must survive reopening the index"
     );
-    assert_eq!(after["settings"]["reducedMotion"], true, "omitted values must persist too");
+    assert_eq!(
+        after["settings"]["reducedMotion"], true,
+        "omitted values must persist too"
+    );
 }
 
 /// A patch may change exactly one field at a time, and an explicit `false` is a
 /// real value, not an absent one.
 #[test]
 fn explicit_false_applies_and_single_field_patch_leaves_the_rest_alone() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     probe::invoke(&app, "update_settings", probe::full_settings_payload()).unwrap();
 
     // backpackEnabled goes true -> false. An `Option` merge is required here: a
     // truthiness-based merge would read `false` as "not supplied".
-    let state = probe::invoke(&app, "update_settings", json!({ "settings": { "backpackEnabled": false } }))
-        .expect("a single-field patch must be accepted");
+    let state = probe::invoke(
+        &app,
+        "update_settings",
+        json!({ "settings": { "backpackEnabled": false } }),
+    )
+    .expect("a single-field patch must be accepted");
     let settings = &state["settings"];
     println!("update_settings (explicit false) settings: {settings}");
 
-    assert_eq!(settings["backpackEnabled"], false, "an explicit false must be applied");
+    assert_eq!(
+        settings["backpackEnabled"], false,
+        "an explicit false must be applied"
+    );
     assert_eq!(settings["theme"], "dark", "other fields must be untouched");
     assert_eq!(settings["reducedMotion"], true);
     assert_eq!(settings["resultsPerGroup"], 25);
@@ -287,7 +553,7 @@ fn explicit_false_applies_and_single_field_patch_leaves_the_rest_alone() {
 /// client must not be able to grant itself the feature by sending the field.
 #[test]
 fn client_cannot_grant_itself_the_read_only_people_capability() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     let state = probe::invoke(
@@ -302,7 +568,10 @@ fn client_cannot_grant_itself_the_read_only_people_capability() {
     let settings = &state["settings"];
     println!("update_settings (read-only cap attempt) settings: {settings}");
 
-    assert_eq!(settings["theme"], "light", "editable fields in the same patch still apply");
+    assert_eq!(
+        settings["theme"], "light",
+        "editable fields in the same patch still apply"
+    );
     assert_eq!(
         settings["peopleSupported"], false,
         "people_supported is backend-derived; a client must not be able to set it"
@@ -322,11 +591,13 @@ fn client_cannot_grant_itself_the_read_only_people_capability() {
 /// same handler is reached from the frontend's payload.
 #[test]
 fn concurrent_independent_patches_retain_both_fields() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let index_dir = dir.path().join("index");
     let models = dir.path().join("models");
-    let state =
-        std::sync::Arc::new(hefty_search::state::AppState::open_for_test(index_dir.clone(), models.clone(), 42).unwrap());
+    let state = std::sync::Arc::new(
+        hefty_search::state::AppState::open_for_test(index_dir.clone(), models.clone(), 42)
+            .unwrap(),
+    );
 
     let patch = |s: &hefty_search::state::AppState, json: Value| {
         let p: hefty_search::model::SettingsPatch = serde_json::from_value(json).unwrap();
@@ -340,23 +611,40 @@ fn concurrent_independent_patches_retain_both_fields() {
     let after_a = a.join().unwrap();
     let after_b = b.join().unwrap();
 
-    println!("update_settings (concurrent) A={:?} B={:?}", after_a.theme, after_b.results_per_group);
+    println!(
+        "update_settings (concurrent) A={:?} B={:?}",
+        after_a.theme, after_b.results_per_group
+    );
 
     let final_settings = state.app_state().unwrap().settings;
-    assert_eq!(final_settings.theme, ThemeMode::Dark, "the first patch must not be lost");
-    assert_eq!(final_settings.results_per_group, 111, "the second patch must not be lost");
+    assert_eq!(
+        final_settings.theme,
+        ThemeMode::Dark,
+        "the first patch must not be lost"
+    );
+    assert_eq!(
+        final_settings.results_per_group, 111,
+        "the second patch must not be lost"
+    );
 
     // Disk must agree with what a later read observes.
     let reopened = hefty_search::state::AppState::open_for_test(index_dir, models, 42).unwrap();
     let persisted = reopened.app_state().unwrap().settings;
     println!("update_settings (concurrent) persisted={persisted:?}");
-    assert_eq!(persisted.theme, ThemeMode::Dark, "disk must match after reopen");
-    assert_eq!(persisted.results_per_group, 111, "disk must match after reopen");
+    assert_eq!(
+        persisted.theme,
+        ThemeMode::Dark,
+        "disk must match after reopen"
+    );
+    assert_eq!(
+        persisted.results_per_group, 111,
+        "disk must match after reopen"
+    );
 }
 
 #[test]
 fn full_settings_object_deserializes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
     // A complete patch of every user-editable field must round-trip.
@@ -374,15 +662,26 @@ fn full_settings_object_deserializes() {
 /// is still clamped, and an unknown enum is still refused.
 #[test]
 fn patch_still_clamps_bounds_and_rejects_unknown_enums() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch();
     let app = app(&dir);
 
-    let clamped = probe::invoke(&app, "update_settings", json!({ "settings": { "resultsPerGroup": 99999 } }))
-        .expect("an out-of-range page size must be clamped, not rejected");
-    assert_eq!(clamped["settings"]["resultsPerGroup"], 500, "the page size must stay bounded");
+    let clamped = probe::invoke(
+        &app,
+        "update_settings",
+        json!({ "settings": { "resultsPerGroup": 99999 } }),
+    )
+    .expect("an out-of-range page size must be clamped, not rejected");
+    assert_eq!(
+        clamped["settings"]["resultsPerGroup"], 500,
+        "the page size must stay bounded"
+    );
 
-    let err = probe::invoke(&app, "update_settings", json!({ "settings": { "theme": "neon" } }))
-        .expect_err("an unknown enum value must be refused");
+    let err = probe::invoke(
+        &app,
+        "update_settings",
+        json!({ "settings": { "theme": "neon" } }),
+    )
+    .expect_err("an unknown enum value must be refused");
     println!("update_settings (bad enum) rejected: {err}");
     let rendered = err.to_string();
     assert!(
@@ -392,7 +691,11 @@ fn patch_still_clamps_bounds_and_rejects_unknown_enums() {
     // Enum validation survived the switch to a patch: the accepted set is still
     // enforced, so a typo cannot be silently stored as a broken setting.
     for accepted in ["light", "dark", "system"] {
-        probe::invoke(&app, "update_settings", json!({ "settings": { "theme": accepted } }))
-            .unwrap_or_else(|e| panic!("{accepted} is a valid theme, got: {e}"));
+        probe::invoke(
+            &app,
+            "update_settings",
+            json!({ "settings": { "theme": accepted } }),
+        )
+        .unwrap_or_else(|e| panic!("{accepted} is a valid theme, got: {e}"));
     }
 }

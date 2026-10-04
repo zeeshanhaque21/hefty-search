@@ -5,10 +5,11 @@
 //! is everything that decides whether a payload is accepted:
 //!
 //! - the production `#[tauri::command]` wrappers on
-//!   `hefty_search::commands::{search, image_search, update_settings}`
+//!   `hefty_search::commands::{search, image_search, update_settings,
+//!   get_preview, remove_folder, rename_file}`
 //! - `tauri::generate_handler!` command dispatch
 //! - the real argument-name resolution and `serde` deserialization of
-//!   `SearchQuery`, `ImageSearchQuery` and `Settings`
+//!   `SearchQuery`, `ImageSearchQuery` and `SettingsPatch`
 //! - the real `AppState`, real `Store`, real `SearchIndex`
 //!
 //! It does NOT prove embedding search, OCR, or image similarity work; those are
@@ -69,8 +70,8 @@ pub fn build_app(
 /// `tempfile` is a dev-dependency only, so this returns the PATH and each test
 /// crate calls `tempfile::tempdir_in` on it.
 pub fn scratch_root() -> std::path::PathBuf {
-    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.local/ipc-media/scratch");
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/ipc-media/scratch");
     std::fs::create_dir_all(&base).expect("create project-local scratch root");
     base
 }
@@ -190,9 +191,11 @@ pub fn legacy_flat_spread_image_search_payload() -> Value {
 
 /// A full `Settings` object, as the Rust struct requires.
 ///
-/// Not adapter output: the adapter only ever sends partials, which the backend
-/// currently rejects. This exists to show the full object DOES deserialize, so
-/// the rejection is about partiality and not some other malformation.
+/// Not adapter output: the adapter only ever sends partials, and the backend
+/// now accepts those as a typed `SettingsPatch`. This exists as the opposite
+/// control: a complete patch of every editable field must also deserialize, so
+/// a partial-patch failure can be attributed to partiality rather than to some
+/// other malformation.
 pub fn full_settings_payload() -> Value {
     json!({
         "settings": {

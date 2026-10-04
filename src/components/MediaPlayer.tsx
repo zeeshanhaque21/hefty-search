@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { rejectionMessage, vetPreviewImageUrl, vetPreviewUrl } from '../lib/previewUrl';
 
@@ -48,16 +48,21 @@ function clock(seconds: number): string {
 export function MediaPlayer({ kind, name, src, posterSrc, seekKey, seekSeconds }: MediaPlayerProps) {
   const elementRef = useRef<HTMLVideoElement | null>(null);
   // Which source the one allowed seek has already been spent on. A ref, so the
-  // loadedmetadata handler sees the current value without re-subscribing.
-  const seekSpentFor = useRef<string | null>(null);
-  const [seekNote, setSeekNote] = useState<string | null>(null);
-  const [mediaError, setMediaError] = useState<string | null>(null);
-
-  useEffect(() => {
-    seekSpentFor.current = null;
-    setSeekNote(null);
-    setMediaError(null);
-  }, [seekKey]);
+  // loadedmetadata handler sees the current value without re-subscribing. It
+  // carries its own key rather than being cleared when the key changes: an entry
+  // for a source that is gone can simply never match again, so a new source needs
+  // no reset and a late event from the old one cannot spend the new one's seek.
+  const seekSpentFor = useRef<{ key: string } | null>(null);
+  const [state, setState] = useState<{ key: string; note: string | null; error: string | null }>({
+    key: seekKey,
+    note: null,
+    error: null,
+  });
+  // Adjusting state during render when the source changes is the documented
+  // pattern, and it is how the Thumb component already does it. The alternative,
+  // an effect that cleared this state, caused a cascading render per swap.
+  if (state.key !== seekKey) setState({ key: seekKey, note: null, error: null });
+  const { note: seekNote, error: mediaError } = state;
 
   const verdict = vetPreviewUrl(src);
   const poster = kind === 'video' ? vetPreviewImageUrl(posterSrc) : { ok: false as const, reason: 'empty' as const };
@@ -73,13 +78,14 @@ export function MediaPlayer({ kind, name, src, posterSrc, seekKey, seekSeconds }
    */
   const applySeek = () => {
     const node = elementRef.current;
-    if (!node || seekSpentFor.current === seekKey) return;
+    if (!node || seekSpentFor.current?.key === seekKey) return;
     if (seekSeconds === undefined) return;
 
     if (!Number.isFinite(seekSeconds) || seekSeconds < 0) {
-      setSeekNote(
-        'The recorded position is not a usable time, so the media starts where it starts.',
-      );
+      setState((current) => ({
+        ...current,
+        note: 'The recorded position is not a usable time, so the media starts where it starts.',
+      }));
       return;
     }
 
@@ -87,13 +93,14 @@ export function MediaPlayer({ kind, name, src, posterSrc, seekKey, seekSeconds }
     // An unbounded duration cannot rule the offset out yet, so the seek waits
     // rather than being refused on incomplete information.
     if (Number.isFinite(duration) && seekSeconds > duration) {
-      setSeekNote(
-        `The recorded position ${clock(seekSeconds)} is past the end of this ${clock(duration)} media, so it was not used.`,
-      );
+      setState((current) => ({
+        ...current,
+        note: `The recorded position ${clock(seekSeconds)} is past the end of this ${clock(duration)} media, so it was not used.`,
+      }));
       return;
     }
 
-    seekSpentFor.current = seekKey;
+    seekSpentFor.current = { key: seekKey };
     node.currentTime = seekSeconds;
   };
 
@@ -109,7 +116,10 @@ export function MediaPlayer({ kind, name, src, posterSrc, seekKey, seekSeconds }
             : 'The media is unavailable.';
     // Never a green "preview ready": the metadata and OCR text below this stays
     // on screen, but the media itself is reported as failed.
-    setMediaError(`${reason} Only its metadata and text are shown.`);
+    setState((current) => ({
+      ...current,
+      error: `${reason} Only its metadata and text are shown.`,
+    }));
   };
 
   const shared = {

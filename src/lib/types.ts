@@ -109,6 +109,25 @@ export interface AppState {
   models: ModelStatus;
   settings: Settings;
   errors: string[];
+  /**
+   * Generation of the PUBLISHED search index, as an unsigned JSON number.
+   *
+   * The backend increments it only when a refresh has successfully replaced the
+   * published index after loading the encrypted store. It is what tells the panel
+   * the corpus it is showing has been superseded: a removal, a rename, a rescan
+   * or a delete can complete entirely between two polls, leaving the status, the
+   * settings and the models identical either side of it.
+   *
+   * Deliberately NOT a persistent global clock, NOT a file mtime, NOT a readiness
+   * flag and NOT a watcher. Monotonic within one backend process; a restart may
+   * report a lower number, which the panel treats as one more change rather than
+   * as a reason to distrust the ordering.
+   *
+   * Optional so a legacy fixture or a mock backend that omits it keeps working: an
+   * absent value carries no information and the panel falls back to its existing
+   * status-transition behaviour. It is never coerced to 0.
+   */
+  corpusRevision?: number;
 }
 
 export type PreviewTextKind = 'none' | 'text' | 'partial';

@@ -82,7 +82,7 @@ fn audio_secret(path: &str, duration: f64, _size: i64) -> RecordSecret {
 /// every valid id 404'd while the range parser and the URL encoder passed.
 fn seeded(dir: &Path, library: &Path, size: i64) -> (AppState, String) {
     let state = AppState::open_for_test(dir.join("index"), dir.join("models"), 0xED).unwrap();
-    state.store.add_folder("rfolder", &library).unwrap();
+    state.store.add_folder("rfolder", library).unwrap();
     let file = library.join(FIXTURE).canonicalize().unwrap();
     let rid = hefty_search::store::record_id(&file);
     state

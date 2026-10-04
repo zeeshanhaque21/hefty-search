@@ -249,3 +249,336 @@ describe('index poll liveness', () => {
     expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument();
   });
 });
+
+/**
+ * `corpusRevision`: the published-index freshness signal.
+ *
+ * The gap it closes, stated exactly: a removal, a rename, a rescan or a delete
+ * can complete entirely BETWEEN two `getState` polls, so the panel sees the same
+ * `completed` status and the same settings before and after, and nothing tells it
+ * the corpus it is displaying has been superseded. The backend bumps one unsigned
+ * integer when `refresh_index` successfully replaces the published index, and the
+ * panel re-runs its current query once per distinct published revision.
+ *
+ * What this is not: a watcher, a file notification, a live index, or a claim that
+ * anything was really indexed. These drive the real component and the real hook
+ * against a controlled backend whose synthetic states are patched under a timer.
+ *
+ * The poll only runs while indexing is `running` or the models are downloading,
+ * so these states keep `models.downloading` true with a steady `completed` status.
+ * That holds the availability signal constant, which is the point: the revision
+ * has to be visible to the panel as a signal in its own right. The consequence is
+ * reported honestly in the handoff: a revision published while the panel is fully
+ * idle is not observed, because no poll is running to observe it.
+ */
+describe('corpus revision freshness', () => {
+  const REPUBLISHED = {
+    ...RESULT,
+    id: 'republished-2',
+    name: 'republished.jpg',
+    path: '/Users/me/Pictures/republished.jpg',
+  };
+
+  /**
+   * A backend whose published corpus can be swapped while every other visible
+   * piece of state stays byte for byte the same.
+   */
+  function corpus() {
+    let revision: unknown = 1;
+    let results = [RESULT];
+    let folders = FOLDERS;
+    const search = vi.fn<Backend['search']>(async (request: SearchRequest) => ({
+      query: request.query,
+      results,
+      total: results.length,
+      semanticReady: false,
+      warnings: [],
+    }));
+    const backend = createFixtureBackend({
+      search,
+      getState: async (): Promise<AppState> => ({
+        folders,
+        // Terminal, so the status-transition signal does NOT move.
+        indexing: {
+          status: 'completed',
+          processed: 40,
+          total: 40,
+          elapsedSeconds: 20,
+          filesPerSecond: 0,
+          errors: [],
+        },
+        // Downloading, so the panel is still polling. Steady, so the
+        // availability signal does not move either.
+        models: { ready: false, downloading: true, progress: 0.4, message: '' },
+        settings: { ...DEFAULT_SETTINGS },
+        errors: [],
+        corpusRevision: revision as number | undefined,
+      }),
+    });
+
+    return {
+      backend,
+      search,
+      /** Publish a new index generation without touching status or settings. */
+      publish(next: unknown, nextResults = results) {
+        revision = next;
+        results = nextResults;
+      },
+      /** The folder backing the query's scope no longer exists. */
+      revokeFolder() {
+        folders = [];
+      },
+      revision: () => revision,
+    };
+  }
+
+  /**
+   * The representative workflow: an index republished at a new revision while
+   * status, settings and models all stay the same, the query staying exactly what
+   * it was, the new results actually on screen afterwards, and no further search
+   * for the revision that then holds steady.
+   */
+  it('re-runs the unchanged query once and shows the republished results', async () => {
+    const ctl = corpus();
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    await waitFor(() => expect(screen.getByText('late.jpg')).toBeInTheDocument());
+    const before = ctl.search.mock.calls.length;
+    expect(before).toBe(1);
+
+    // Same `completed`. Same settings. Same models. New published index.
+    await act(async () => {
+      ctl.publish(2, [RESULT, REPUBLISHED]);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    // The query itself never changed.
+    expect(field).toHaveValue('bridge');
+    await waitFor(() => expect(screen.getByText('republished.jpg')).toBeInTheDocument());
+    // Exactly once for the revision, not once per poll tick.
+    expect(ctl.search.mock.calls.length).toBe(before + 1);
+
+    // And a revision that then holds steady publishes nothing further.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+    expect(ctl.search.mock.calls.length).toBe(before + 1);
+  });
+
+  it('does not re-search when the poll keeps reporting the same revision', async () => {
+    const ctl = corpus();
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    await user.click(screen.getByRole('combobox', { name: /search your library/i }));
+    await user.type(screen.getByRole('combobox', { name: /search your library/i }), 'bridge');
+    await settle();
+    const before = ctl.search.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+
+    // Ten poll intervals, one revision, one answer. The F3 guarantee plus one.
+    expect(ctl.search.mock.calls.length).toBe(before);
+  });
+
+  it('does not repeat the first search just because it learned a revision at boot', async () => {
+    const ctl = corpus();
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+
+    // The debounced search already covers the first observation. Treating it as a
+    // change would double every query on startup.
+    expect(ctl.search.mock.calls.length).toBe(1);
+  });
+
+  it('refreshes once for a backwards revision, which a backend restart can report', async () => {
+    const ctl = corpus();
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    const before = ctl.search.mock.calls.length;
+
+    await act(async () => {
+      ctl.publish(0, [RESULT, REPUBLISHED]);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    // A lower number is not proof the corpus is older, so it refreshes once and
+    // then settles. No persisted monotonicity is claimed.
+    await waitFor(() => expect(screen.getByText('republished.jpg')).toBeInTheDocument());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(ctl.search.mock.calls.length).toBe(before + 1);
+  });
+
+  const MALFORMED: Array<[string, unknown]> = [
+    ['not a number', Number.NaN],
+    ['a string', '2'],
+    ['negative', -1],
+    ['infinite', Number.POSITIVE_INFINITY],
+    ['fractional', 1.5],
+  ];
+
+  it.each(MALFORMED)('ignores a %s revision instead of spinning on it', async (_label, value) => {
+    const ctl = corpus();
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    const before = ctl.search.mock.calls.length;
+
+    await act(async () => {
+      ctl.publish(value);
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+
+    // Coercing `undefined` to 0 or comparing NaN with `!==` would search on every
+    // single poll. A value that is not an unsigned safe integer carries no
+    // information, so it is treated as absent.
+    expect(ctl.search.mock.calls.length).toBe(before);
+  });
+
+  it('falls back to the status transition when the revision is absent, and stays quiet otherwise', async () => {
+    let current = state({ status: 'running', processed: 4, total: 40 });
+    let available = false;
+    const search = vi.fn<Backend['search']>(async (request: SearchRequest) =>
+      available
+        ? { query: request.query, results: [RESULT], total: 1, semanticReady: true, warnings: [] }
+        : { query: request.query, results: [], total: 0, semanticReady: false, warnings: [] },
+    );
+    // A legacy or mocked backend that simply omits the field.
+    const backend = createFixtureBackend({ search, getState: async () => current });
+    setBackendForTesting(backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    await waitFor(() => expect(screen.getByText('No Assets Found')).toBeInTheDocument());
+    const before = ctl0(search);
+
+    // Ten polls, no revision ever, status never changes: nothing new to show.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+    expect(search.mock.calls.length).toBe(before);
+
+    // The pre-existing signal still works, unchanged.
+    await act(async () => {
+      current = state({ status: 'completed', processed: 40, total: 40, elapsedSeconds: 20 });
+      available = true;
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await waitFor(() => expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument());
+    expect(search.mock.calls.length).toBe(before + 1);
+  });
+
+  it('does not let a response from before the republication land on screen', async () => {
+    const ctl = corpus();
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let hold = true;
+    const search = vi.fn<Backend['search']>(async (request: SearchRequest) => {
+      if (hold) await gate;
+      return { query: request.query, results: [RESULT], total: 1, semanticReady: false, warnings: [] };
+    });
+    const backend = createFixtureBackend({
+      search,
+      getState: async (): Promise<AppState> => {
+        const base = await ctl.backend.getState();
+        return { ...base, corpusRevision: ctl.revision() as number };
+      },
+    });
+    setBackendForTesting(backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    expect(search).toHaveBeenCalledTimes(1);
+
+    // A new revision is published while the first search is still in flight.
+    await act(async () => {
+      hold = false;
+      ctl.publish(2, [REPUBLISHED]);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await waitFor(() => expect(screen.getByText('republished.jpg')).toBeInTheDocument());
+
+    // The superseded answer arrives last and must not wipe the newer set.
+    await act(async () => {
+      hold = true;
+      release?.();
+      await gate;
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(screen.getByText('republished.jpg')).toBeInTheDocument();
+    expect(screen.queryByText('late.jpg')).toBeNull();
+  });
+
+  it('clears the old results and sends no search when the scope no longer resolves', async () => {
+    const ctl = corpus();
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:Pictures');
+    await settle();
+    await waitFor(() => expect(screen.getByText('late.jpg')).toBeInTheDocument());
+    const before = ctl.search.mock.calls.length;
+
+    // The folder is revoked AND the index is republished together, which is what
+    // removing a folder from the panel actually looks like from in here.
+    await act(async () => {
+      ctl.revokeFolder();
+      ctl.publish(2);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    // An unusable scope is refused, not searched loosely: widening it to the
+    // whole library would show results the query never asked for.
+    expect(ctl.search.mock.calls.length).toBe(before);
+    await waitFor(() => expect(screen.getByText(/matches nothing|no indexed folder matches/i)).toBeVisible());
+    // Waited for, not sampled: the clear and the message land in the same flush.
+    await waitFor(() => expect(screen.queryByText('late.jpg')).toBeNull());
+  });
+});
+
+/** Read a call count without the noise of a fresh assertion site. */
+function ctl0(spy: { mock: { calls: unknown[] } }): number {
+  return spy.mock.calls.length;
+}

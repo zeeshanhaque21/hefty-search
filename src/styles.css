@@ -1735,29 +1735,58 @@ button {
   }
 
   /*
-   * With a preview open at the native size the sheet is two stacked regions, not
-   * the strip alone. Left as a grid its two rows size to content, the square
-   * video pushed the strip and the Backpack row off the bottom of a 460px
-   * window, and `.glass { overflow: hidden }` silently clipped them. A bounded
-   * flex column with a capped preview region keeps both reachable, and the
-   * preview body scrolls inside its own half.
+   * With a preview open at the native size the sheet is two stacked regions, and
+   * there is not enough window for both. Measured at 720x460: the stack has 290px
+   * for the sheet, the preview's own content wants 465, and `max-height: 58%`
+   * never applied at all, because the sheet's height comes from its content so a
+   * percentage is indefinite and resolves to none. The preview ran to y 579, past
+   * the 460 window, and squeezed `.panel-main` to 0 while the glass clipping hid
+   * the caption and the whole metadata table.
+   *
+   * So the sizes have to be definite rather than content driven. The sheet takes
+   * the leftover, and the preview owns it entirely: at this height a 14px strip
+   * of thumbnails is not a usable result, so the preview takes the sheet and the
+   * position indicator and the step buttons keep stepping through results.
    */
   .panel.has-preview {
     display: flex;
     flex-direction: column;
+    flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
   }
 
   .panel.has-preview .panel-main {
-    flex: 1 1 auto;
-    min-height: 0;
+    display: none;
   }
 
   .panel.has-preview .preview {
-    flex: 0 0 auto;
-    max-height: 58%;
+    flex: 1 1 auto;
     min-height: 0;
+    border-left: 0;
+  }
+
+  /*
+   * The video fills the height it is given and letterboxes its own box, rather
+   * than being letterboxed by a 650px wide box that made a square clip look like
+   * two black bars either side of it.
+   *
+   * 32vh with a tighter body pad, not the 45vh above: measured here the preview
+   * body was 203px tall with a 179px content area, and a 45vh video is 207, so the
+   * caption naming the seeked position was pushed out of the visible area
+   * entirely. Video plus gap plus caption is 169 of 187 now. The e2e asserts the
+   * caption sits inside the visible body, so a change that re-hides it fails
+   * rather than passing quietly.
+   */
+  .panel.has-preview .preview-body {
+    padding: 8px 10px;
+  }
+
+  .preview-video {
+    width: auto;
+    max-width: 100%;
+    max-height: 32vh;
+    margin-inline: auto;
   }
 
   .panel-main {

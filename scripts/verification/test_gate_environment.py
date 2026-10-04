@@ -19,11 +19,22 @@ class GateEnvironmentTests(unittest.TestCase):
         from run_gate import verification_phases
 
         commands = verification_phases()["backend"]
-        for target in ["backend_media_actions", "backend_media_protocol"]:
+        for target in ["backend_media_actions", "backend_media_protocol", "protocol_spike"]:
             self.assertTrue(any(target in command for command in commands), target)
         for case in ["occurrences_are_encrypted_survive_reopen_and_cascade", "reindex_replaces_occurrences_instead_of_duplicating_them"]:
             self.assertTrue(any("backend_media_e2e" in command and case in command and "--exact" in command for command in commands), case)
         self.assertFalse(any("backend_media_profile" in command for command in commands))
+
+    def test_backend_gate_checks_registered_media_transport_wrappers(self):
+        from run_gate import verification_phases
+
+        commands = verification_phases()["backend"]
+        self.assertTrue(any(
+            "scripts/verification/ipc-probe/Cargo.toml" in command
+            and "transport" in command and "media_transport" in command
+            and "--test-threads=1" in command
+            for command in commands
+        ))
 
     def test_real_media_recognition_requires_explicit_opt_in(self):
         from run_gate import verification_phases

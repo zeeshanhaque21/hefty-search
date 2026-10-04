@@ -651,17 +651,50 @@ impl Store {
 
     /// Mark records whose source file disappeared. Returns affected ids.
     pub fn mark_missing(&self, present: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+        self.mark_missing_in_folder(None, present)
+    }
+
+    /// Mark records missing, optionally restricted to ONE selected folder.
+    ///
+    /// `run_scan` collects the files of a single root, so reconciling must be
+    /// scoped to that root's records. Scoping to every record meant a rescan of
+    /// one folder marked every OTHER folder's files Missing, because their ids
+    /// were absent from that one root's `present` set. `None` keeps the
+    /// whole-index behaviour for callers that genuinely mean it.
+    pub fn mark_missing_in_folder(
+        &self,
+        folder_id: Option<&str>,
+        present: &std::collections::HashSet<String>,
+    ) -> Result<Vec<String>> {
+        let folder_id = folder_id.map(str::to_string);
         let present = present.clone();
         self.with_conn(move |conn| {
             let ids: Vec<String> = {
-                let mut stmt = conn
-                    .prepare("SELECT id, state FROM records")
-                    .map_err(|e| HeftyError::storage("Could not read records", e))?;
-                let collected = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-                    .map_err(|e| HeftyError::storage("Could not read records", e))?
-                    .collect::<std::result::Result<Vec<_>, _>>()
-                    .map_err(|e| HeftyError::storage("Could not read records", e))?;
+                // Scope the read to the folder being reconciled when asked.
+                let mut stmt = match &folder_id {
+                    Some(_) => conn
+                        .prepare("SELECT id, state FROM records WHERE folder_id=?1")
+                        .map_err(|e| HeftyError::storage("Could not read records", e))?,
+                    None => conn
+                        .prepare("SELECT id, state FROM records")
+                        .map_err(|e| HeftyError::storage("Could not read records", e))?,
+                };
+                // The un-scoped statement takes no parameters, so bind the
+                // argument only for the scoped one.
+                let collected = match &folder_id {
+                    Some(f) => stmt
+                        .query_map(params![f], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                        })
+                        .map_err(|e| HeftyError::storage("Could not read records", e))?
+                        .collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|e| HeftyError::storage("Could not read records", e))?,
+                    None => stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                        .map_err(|e| HeftyError::storage("Could not read records", e))?
+                        .collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|e| HeftyError::storage("Could not read records", e))?,
+                };
                 collected
                     .into_iter()
                     .filter(|(_, s)| *s != RecordState::Missing as i64)
