@@ -97,7 +97,22 @@ impl Default for IndexOptions {
 /// Symlinks are not followed: a link can point outside the selected root, and
 /// refusing to traverse it is simpler and safer than trying to police every hop.
 pub fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
+    collect_files_excluding(root, &[])
+}
+
+/// `collect_files`, additionally skipping the given exact directories.
+///
+/// The exclusions are pruned at the directory level rather than filtered per
+/// file, so a large private subtree costs one comparison rather than one per
+/// entry. The root itself is never excluded: refusing to walk a root the user
+/// genuinely selected would be worse than walking it.
+pub fn collect_files_excluding(
+    root: &Path,
+    exclude: &[std::path::PathBuf],
+) -> Result<Vec<PathBuf>> {
     let canonical_root = paths::canonicalize(root)?;
+    let excluded: std::collections::HashSet<&std::path::Path> =
+        exclude.iter().map(|p| p.as_path()).collect();
     let mut out = Vec::new();
     let walker = walkdir::WalkDir::new(&canonical_root)
         .follow_links(false)
@@ -111,6 +126,9 @@ pub fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
                 return true;
             }
             if name.starts_with('.') {
+                return false;
+            }
+            if excluded.contains(e.path()) {
                 return false;
             }
             !matches!(
@@ -409,17 +427,48 @@ impl ScanHandle {
 ///
 /// Returns immediately; progress is observed through the shared `Progress`.
 #[allow(clippy::too_many_arguments)]
+/// Everything that governs one scan run.
+///
+/// Grouped rather than passed as three separate arguments so the private
+/// directory exclusion travels with the other run controls, and so adding one
+/// does not push the function past the point where it is hard to read.
+#[derive(Clone)]
+pub struct ScanControl {
+    /// Observable progress for this run.
+    pub progress: Arc<Progress>,
+    /// Set to abort the run. `run_scan` rechecks it every `WALK_CHECK_INTERVAL`
+    /// files, so a revocation interrupts a long scan promptly.
+    pub cancel: Arc<AtomicBool>,
+    /// Exact directories to skip whatever they are named.
+    ///
+    /// This carries the app's own private directories. A user directory that
+    /// merely shares a name is ordinary content and is still scanned.
+    pub exclude: Vec<PathBuf>,
+}
+
+impl ScanControl {
+    /// A foreground run with no exclusions.
+    #[must_use]
+    pub fn new(progress: Arc<Progress>) -> Self {
+        Self {
+            progress,
+            cancel: Arc::new(AtomicBool::new(false)),
+            exclude: Vec::new(),
+        }
+    }
+}
+
 pub fn spawn_scan(
     store: Arc<Store>,
     inference: Arc<InferenceBridge>,
     media: Arc<crate::media::MediaBridge>,
     root: PathBuf,
-    progress: Arc<Progress>,
     opts: IndexOptions,
+    control: ScanControl,
 ) -> ScanHandle {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_thread = cancel.clone();
-    let p = progress.clone();
+    let progress = control.progress.clone();
+    let cancel = control.cancel.clone();
+    let p = control.progress.clone();
 
     {
         let mut s = p.status.lock().expect("status lock");
@@ -432,7 +481,7 @@ pub fn spawn_scan(
     let join = std::thread::Builder::new()
         .name("hefty-index".into())
         .spawn(move || {
-            run_scan(&store, &inference, &media, &root, &p, &opts, &cancel_thread);
+            run_scan(&store, &inference, &media, &root, &opts, &control);
         })
         .expect("spawn index thread");
 
@@ -448,11 +497,12 @@ pub(crate) fn run_scan(
     inference: &InferenceBridge,
     media: &crate::media::MediaBridge,
     root: &Path,
-    progress: &Arc<Progress>,
     opts: &IndexOptions,
-    cancel: &AtomicBool,
+    control: &ScanControl,
 ) {
-    let files = match collect_files(root) {
+    let progress = &control.progress;
+    let cancel = control.cancel.as_ref();
+    let files = match collect_files_excluding(root, &control.exclude) {
         Ok(f) => f,
         Err(e) => {
             progress.status.lock().expect("status lock").status = IndexingStatus::Error;
@@ -615,10 +665,10 @@ mod tests {
             inf,
             Arc::new(media_for()),
             lib,
-            progress.clone(),
             IndexOptions {
                 with_vectors: false,
             },
+            ScanControl::new(progress.clone()),
         );
         handle.join();
 
@@ -644,10 +694,10 @@ mod tests {
             inf,
             Arc::new(media_for()),
             lib,
-            progress.clone(),
             IndexOptions {
                 with_vectors: false,
             },
+            ScanControl::new(progress.clone()),
         )
         .join();
 
@@ -678,10 +728,10 @@ mod tests {
             inf.clone(),
             Arc::new(media_for()),
             lib.clone(),
-            progress.clone(),
             IndexOptions {
                 with_vectors: false,
             },
+            ScanControl::new(progress.clone()),
         )
         .join();
         assert_eq!(store.folder_record_count(&folder_id_for(&lib)).unwrap(), 2);
@@ -693,10 +743,10 @@ mod tests {
             inf,
             Arc::new(media_for()),
             lib,
-            progress2,
             IndexOptions {
                 with_vectors: false,
             },
+            ScanControl::new(progress2),
         )
         .join();
 

@@ -48,10 +48,6 @@ const DEBOUNCE: Duration = Duration::from_millis(250);
 /// monopolise the worker.
 const MIN_RESCAN_INTERVAL: Duration = Duration::from_millis(200);
 
-/// App-private directory names that must never be watched or scanned, because
-/// they hold this app's own database, models and scratch output.
-const PRIVATE_DIR_NAMES: &[&str] = &["index", "scratch", "models", "models-cache"];
-
 /// One unit of work for the worker thread.
 #[derive(Debug, Clone)]
 struct Dirty {
@@ -123,7 +119,7 @@ impl WatchController {
         if !self.is_authorized(folder_id) {
             return Err(format!("Folder {folder_id} is not a selected root."));
         }
-        if is_private(root) {
+        if self.is_private_dir(root) {
             // Defensive: an app-private directory must never be watched, even if
             // a caller somehow authorised it.
             return Err("Refusing to watch an application-private directory.".to_string());
@@ -140,6 +136,7 @@ impl WatchController {
         let dirty_root = root.to_path_buf();
         let dirty_id = folder_id.to_string();
         let stop = self.stop.clone();
+        let private: Vec<PathBuf> = (*self.ctx.private_roots).clone();
 
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             let Ok(event) = res else { return };
@@ -147,6 +144,14 @@ impl WatchController {
                 return;
             }
             if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            // Drop events that are entirely inside our own private directories.
+            // This is what stops a feedback loop: a rescan writes to the index
+            // and scratch directories, which live under a selected root when the
+            // user picked an ancestor, and those writes would otherwise trigger
+            // another rescan forever.
+            if event.paths.iter().all(|p| is_within_any(p, &private)) {
                 return;
             }
             // The callback does no IO and takes no database lock: it only offers
@@ -164,16 +169,32 @@ impl WatchController {
             .map_err(|e| format!("Could not watch that folder: {e}"))?;
 
         guard.authorized.insert(folder_id.to_string());
+        // Create the cancel flag up front so a scan can never start for this root
+        // before a revocation has something to signal.
+        let _ = self.ctx.cancel_flag(folder_id);
         guard.watchers.insert(folder_id.to_string(), watcher);
         Ok(())
     }
 
     /// Stop watching a root. Safe to call for an unknown id.
+    ///
+    /// This also cancels a rescan that is already running for this root. Merely
+    /// dropping the watch would only suppress the NEXT notification: a scan
+    /// already past its first file would keep writing records for a folder the
+    /// user just handed back, and `remove_folder` deletes those rows BEFORE the
+    /// late writes land, so the records would reappear in the corpus. Setting
+    /// the flag closes that window, and `run_scan` already re-checks it.
     pub fn unwatch(&self, folder_id: &str) {
+        self.ctx.cancel_root(folder_id);
         let mut guard = self.inner.lock().expect("watcher lock");
         // Dropping the watcher detaches the OS watch and stops its callback.
         guard.watchers.remove(folder_id);
         guard.authorized.remove(folder_id);
+    }
+
+    /// Whether a path is one of this application's own private directories.
+    fn is_private_dir(&self, path: &Path) -> bool {
+        is_within_any(path, &self.ctx.private_roots)
     }
 
     /// Re-read the authorized roots and make the live watches match exactly.
@@ -203,7 +224,7 @@ impl WatchController {
         }
 
         for (id, root) in wanted {
-            if is_private(&root) {
+            if self.is_private_dir(&root) {
                 self.unwatch(&id);
                 continue;
             }
@@ -225,10 +246,7 @@ impl WatchController {
     /// Whether a folder id is currently authorized. Read from the authoritative
     /// store, so a stale in-memory grant cannot survive a removal.
     fn is_authorized(&self, folder_id: &str) -> bool {
-        match self.ctx.store.folders() {
-            Ok(folders) => folders.iter().any(|(id, _)| id == folder_id),
-            Err(_) => false,
-        }
+        self.ctx.is_authorized(folder_id)
     }
 
     /// Number of live watches, for tests and diagnostics.
@@ -245,6 +263,11 @@ impl Drop for WatchController {
         self.stop.store(true, Ordering::SeqCst);
         {
             let mut guard = self.inner.lock().expect("watcher lock");
+            // Cancel anything in flight before detaching, so the worker is not
+            // still writing when this value goes away.
+            for flag in self.ctx.cancels.lock().expect("cancels lock").values() {
+                flag.store(true, Ordering::SeqCst);
+            }
             guard.watchers.clear();
             guard.authorized.clear();
         }
@@ -262,17 +285,18 @@ fn is_interesting(event: &Event) -> bool {
     )
 }
 
-/// Whether a path is one of this app's own private directories.
+/// Whether a path lies inside one of the given private directories.
 ///
-/// Checked by component, so selecting an ancestor still excludes them.
+/// Matched by EXACT canonical path, not by directory name. A user folder that
+/// merely happens to be called `index` is ordinary content: excluding by name
+/// would silently drop documents the user selected and asked to be searched.
+/// Comparing components also means selecting an ancestor still excludes the
+/// private subtree, which is the case that actually matters.
 #[must_use]
-pub fn is_private(path: &Path) -> bool {
-    path.components().any(|c| {
-        c.as_os_str()
-            .to_str()
-            .map(|n| PRIVATE_DIR_NAMES.contains(&n))
-            .unwrap_or(false)
-    })
+pub fn is_within_any(path: &Path, private: &[PathBuf]) -> bool {
+    private
+        .iter()
+        .any(|root| path == root || path.starts_with(root))
 }
 
 /// Debounce, coalesce and rescan one root at a time.
@@ -317,21 +341,44 @@ fn worker_loop(rx: Receiver<Dirty>, stop: Arc<AtomicBool>, ctx: crate::state::Sc
         // before acting. A notification queued before a removal must not
         // resurrect a root the user took back out, and this is the narrowest
         // window in which a revocation can race the scan.
-        let still_authorized = ctx
-            .store
-            .folders()
-            .map(|f| f.into_iter().any(|(id, _)| id == dirty.folder_id))
-            .unwrap_or(false);
+        let still_authorized = is_authorized_now(&ctx, &dirty.folder_id);
         if !still_authorized {
             continue;
         }
+
+        // The cancel flag is fetched AFTER the authorisation check, so it always
+        // exists and is false for a live root. `unwatch` sets it while the scan
+        // is running, which is what interrupts an in-flight rescan.
+        let cancel = ctx.cancel_flag(&dirty.folder_id);
+        if cancel.load(Ordering::SeqCst) {
+            continue;
+        }
+
         // An event DURING a scan leaves the root dirty again, so the next pass
         // picks it up rather than dropping it.
-        if let Err(e) = ctx.scan_root_and_publish(&dirty.root) {
+        let result = ctx.scan_root_and_publish_cancellable(&dirty.root, &cancel);
+
+        // A revocation that landed DURING this scan is caught here. This is the
+        // second half of closing the in-flight window: the scan was interrupted,
+        // but rows it wrote before noticing may already be in the store, and
+        // `remove_folder` deletes those rows before those writes land. Re-checking
+        // after the scan and dropping any rows for a root that is no longer
+        // selected is what stops them reappearing in the published corpus.
+        if !is_authorized_now(&ctx, &dirty.folder_id) {
+            let _ = ctx.store.remove_folder(&dirty.folder_id);
+            continue;
+        }
+
+        if let Err(e) = result {
             ctx.errors.lock().expect("errors lock").push(format!(
                 "A change in a watched folder could not be indexed: {}",
                 e.message
             ));
         }
     }
+}
+
+/// The authoritative authorization check, re-read from the store.
+fn is_authorized_now(ctx: &crate::state::ScanContext, folder_id: &str) -> bool {
+    ctx.is_authorized(folder_id)
 }

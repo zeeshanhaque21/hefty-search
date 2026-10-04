@@ -13,6 +13,10 @@ Exact continuation fb64017 frontend/helper CI passed in run 37222307084, includi
 The fresh-context Space Bunny baseline critic passed ce25a12 and identified six initially soft-skipped model tests; the coordinator then ran all seven actual real_models cases with selected cache and no skips.
 Persistent Backpack implementation is active separately in issue #10 and draft PR #11, while watcher privacy/restart repairs continue on PR #1.
 The latest native preflight reports IOConsoleLocked=No; isolated native inspection of the previously built artifact is active, without an acceptance claim.
+That historical-artifact inspection finished with no accessible window and no GUI search or rendering pass; corrected evidence is in docs/verification/061-native-live-inspection.md.
+Reliable explicit native launch/reopen and shortcut-conflict fallback are assigned separately in issue #12 and draft PR #13.
+Coordinator current-source watcher privacy/reopen/in-flight representatives and 17 watcher, 165 library, 25 indexing, six namespace, eight action cases pass; fresh-context criticism remains active.
+See docs/verification/062-coordinator-watcher-and-native-boundaries.md for the corrected loop claim and source/runtime boundaries.
 The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
 The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
 Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.

@@ -158,6 +158,68 @@ pub struct ScanContext {
     pub errors: Arc<Mutex<Vec<String>>>,
     /// Whether semantic retrieval is usable, captured per scan.
     pub with_vectors: bool,
+    /// This application's own private directories, by exact path.
+    ///
+    /// These hold the encrypted index, the model cache and scratch output. If a
+    /// user selects an ANCESTOR of them they must be neither scanned nor
+    /// watched, or the backend would index its own database and then react to
+    /// its own writes. Exact paths, not name patterns: a user folder that merely
+    /// happens to be called "index" is ordinary content and stays indexed.
+    pub private_roots: Arc<Vec<std::path::PathBuf>>,
+    /// The scan currently running in the background, published before it starts.
+    ///
+    /// This is production observability, not a test hook: it is what makes a
+    /// watcher-driven scan visible through the same `IndexingState` the indexing
+    /// status command already reports. A caller can observe real progress and
+    /// whether it was cancelled.
+    pub scan_progress: Arc<Mutex<Option<Arc<crate::indexer::Progress>>>>,
+    /// One cancellation flag per watched root.
+    ///
+    /// It lives here rather than on the watcher controller because BOTH the
+    /// controller (which revokes a watch) and the worker thread (which runs the
+    /// scan) need it, and the worker is a free function that only carries a
+    /// `ScanContext`. A revocation sets the flag, and `run_scan` already
+    /// rechecks it every 64 files.
+    pub cancels: Arc<Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+}
+
+impl ScanContext {
+    /// The cancellation flag for a root, created on demand.
+    ///
+    /// Created before any scan starts for that root, so a scan always reads a
+    /// flag a revocation can actually set.
+    #[must_use]
+    pub fn cancel_flag(&self, folder_id: &str) -> Arc<AtomicBool> {
+        self.cancels
+            .lock()
+            .expect("cancels lock")
+            .entry(folder_id.to_string())
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+            .clone()
+    }
+
+    /// Cancel an in-flight rescan for a root and forget its flag.
+    ///
+    /// Safe for an unknown id.
+    pub fn cancel_root(&self, folder_id: &str) {
+        if let Some(flag) = self.cancels.lock().expect("cancels lock").remove(folder_id) {
+            // Signal while the entry still exists, so a scan cannot be holding a
+            // flag that a revocation is about to drop.
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether a folder id is currently a registered selection.
+    ///
+    /// Read from the authoritative store every time, so a stale in-memory grant
+    /// can never survive a removal.
+    #[must_use]
+    pub fn is_authorized(&self, folder_id: &str) -> bool {
+        self.store
+            .folders()
+            .map(|f| f.iter().any(|(id, _)| id == folder_id))
+            .unwrap_or(false)
+    }
 }
 
 impl ScanContext {
@@ -169,20 +231,57 @@ impl ScanContext {
     /// `run_scan` reconciles deletions for this root only, because
     /// `mark_missing_in_folder` is scoped to it.
     pub fn scan_root_and_publish(&self, root: &std::path::Path) -> Result<usize> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.scan_root_and_publish_cancellable(root, &flag)
+    }
+
+    /// The same rescan, but abortable.
+    ///
+    /// `cancel` is observed by the existing `run_scan` loop, which already
+    /// rechecks it every 64 files and skips the deletion reconcile when set. A
+    /// cancelled run publishes NOTHING, so a scan interrupted by a folder
+    /// revocation can never install a half-finished corpus.
+    pub fn scan_root_and_publish_cancellable(
+        &self,
+        root: &std::path::Path,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<usize> {
         // Canonicalise before anything reads content, so an event naming a
         // symlinked spelling still scans the one real root.
         let canonical = crate::paths::canonicalize(root)?;
+
+        let progress = Arc::new(crate::indexer::Progress::default());
+        // Publish the handle BEFORE the run so a caller can observe real progress
+        // rather than infer that work started.
+        *self.scan_progress.lock().expect("scan progress lock") = Some(progress.clone());
+
         crate::indexer::run_scan(
             &self.store,
             &self.inference,
             &self.media,
             &canonical,
-            &Arc::new(crate::indexer::Progress::default()),
             &crate::indexer::IndexOptions {
                 with_vectors: self.with_vectors,
             },
-            &AtomicBool::new(false),
+            &crate::indexer::ScanControl {
+                progress,
+                // The caller's own flag, shared rather than copied, so a
+                // revocation sets the very flag `run_scan` polls.
+                cancel: cancel.clone(),
+                // Never read our own private directories, even when the selected
+                // root contains them.
+                exclude: (*self.private_roots).clone(),
+            },
         );
+
+        // A cancelled run must not publish. The store may hold rows written
+        // before the cancellation, and installing them would be a stale
+        // publication for a root the user may already have handed back.
+        let cancelled = cancel.load(Ordering::SeqCst);
+        *self.scan_progress.lock().expect("scan progress lock") = None;
+        if cancelled {
+            return Ok(0);
+        }
         // Publish through the SAME helper the foreground and background paths
         // use, so watcher-driven publication has identical ordering guarantees.
         let outcome = publish_store_corpus(
@@ -218,6 +317,24 @@ impl AppState {
     /// The shared error sink for background publication.
     pub(crate) fn background_errors(&self) -> Arc<Mutex<Vec<String>>> {
         self.background_errors.clone()
+    }
+
+    /// This application's own private directories, by exact canonical path.
+    ///
+    /// Derived from where the store and the model cache actually live, not from
+    /// a name pattern, so a user directory that happens to share a name is
+    /// unaffected.
+    #[must_use]
+    pub fn private_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        // `settings_path` is `<index_dir>/settings.json`, so its parent is the
+        // index directory in both the production and test constructors.
+        if let Some(index_dir) = self.settings_path.parent() {
+            roots.push(index_dir.to_path_buf());
+            roots.push(index_dir.join("scratch"));
+        }
+        roots.push(self.model_root.clone());
+        roots
     }
 
     /// Open the store, rebuild the in-memory index, and recover any
@@ -522,6 +639,9 @@ impl AppState {
             media: self.media.clone(),
             errors: self.errors.clone(),
             with_vectors: self.inference_ready(),
+            private_roots: Arc::new(self.private_roots()),
+            scan_progress: Arc::new(Mutex::new(None)),
+            cancels: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
 

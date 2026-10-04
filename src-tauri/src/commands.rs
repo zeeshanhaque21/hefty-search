@@ -18,6 +18,8 @@ use crate::model::{
 use crate::state::AppState as Backend;
 use crate::store::{RecordState, StoredRecordLite};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 
 /// Combined state type used in command signatures.
@@ -682,8 +684,14 @@ fn start_scan(state: &Backend) -> Result<()> {
             state.inference.clone(),
             state.media.clone(),
             root,
-            state.progress.clone(),
             IndexOptions { with_vectors },
+            indexer::ScanControl {
+                progress: state.progress.clone(),
+                cancel: Arc::new(AtomicBool::new(false)),
+                // Never scan the app's own private directories, even when the
+                // selected root contains them.
+                exclude: state.private_roots(),
+            },
         ));
     }
     // Join in the background so the command returns immediately.
@@ -738,12 +746,14 @@ pub fn index_folder_sync(state: &Backend, root: &Path) -> Result<usize> {
     let canonical = crate::paths::canonicalize(root)?;
     let id = crate::store::record_id(&canonical);
     state.store.add_folder(&id, &canonical)?;
-    let files = indexer::collect_files(&canonical)?;
     let opts = IndexOptions {
         // See start_scan: embedding is gated on engine readiness so a fresh
         // index can actually acquire its first vectors.
         with_vectors: state.inference_ready(),
     };
+    // Same private-directory rule the watcher-driven scan uses, so a manual index
+    // cannot read the encrypted index that lives under a selected root.
+    let files = indexer::collect_files_excluding(&canonical, &state.private_roots())?;
     let mut indexed = 0usize;
     for f in &files {
         indexer::index_file(
@@ -861,6 +871,7 @@ mod tests {
             &lib,
             &IndexOptions {
                 with_vectors: false,
+                // A temp fixture has no app-private
             },
             &|| false,
         )

@@ -12,7 +12,9 @@
 //! directory, so neither the login keychain nor any user index is touched. No
 //! inference model is loaded, so lexical retrieval is the only thing asserted.
 
-use hefty_search::commands::{add_folders_impl, index_folder_sync, search_impl};
+use hefty_search::commands::{
+    add_folders_impl, index_folder_sync, remove_folder_impl, search_impl,
+};
 use hefty_search::model::SearchQuery;
 use hefty_search::state::AppState;
 use hefty_search::watcher::WatchController;
@@ -367,23 +369,47 @@ fn two_selected_roots_are_watched_independently() {
     );
 }
 
-/// An app-private directory is refused outright, so selecting an ANCESTOR of the
-/// index database can never make the watcher observe the backend's own writes.
+/// Private directories are recognised by EXACT path, not by directory name.
+///
+/// A user folder that happens to be called `index` must stay ordinary content,
+/// so blanket name-based exclusion is not acceptable. These are the real runtime
+/// paths the backend derives.
 #[test]
-fn an_app_private_directory_is_never_watched() {
-    for name in ["index", "scratch", "models"] {
-        let p = Path::new("/some/selected/root")
-            .join(name)
-            .join("db.sqlite");
-        assert!(
-            hefty_search::watcher::is_private(&p),
-            "{name} must be recognised as app-private even when nested under a \
-             selected root"
-        );
-    }
+fn private_directories_are_recognised_by_exact_path_not_by_name() {
+    let private = vec![
+        PathBuf::from("/selected/root/appdata/index"),
+        PathBuf::from("/selected/root/appdata/index/scratch"),
+        PathBuf::from("/selected/root/appdata/models"),
+    ];
+    // Everything inside or equal to a private root is private.
+    assert!(hefty_search::watcher::is_within_any(
+        Path::new("/selected/root/appdata/index/index.sqlite"),
+        &private
+    ));
+    assert!(hefty_search::watcher::is_within_any(
+        Path::new("/selected/root/appdata/index/scratch/out.wav"),
+        &private
+    ));
+    assert!(hefty_search::watcher::is_within_any(
+        Path::new("/selected/root/appdata/models/model.onnx"),
+        &private
+    ));
+    // A user directory with the SAME NAME elsewhere is ordinary content.
     assert!(
-        !hefty_search::watcher::is_private(&PathBuf::from("/some/selected/root/notes.txt")),
-        "ordinary user content must not be mistaken for app-private"
+        !hefty_search::watcher::is_within_any(Path::new("/home/me/index/notes.txt"), &private),
+        "a user folder named 'index' must not be treated as private"
+    );
+    assert!(
+        !hefty_search::watcher::is_within_any(Path::new("/home/me/models/paper.pdf"), &private),
+        "a user folder named 'models' must not be treated as private"
+    );
+    // A sibling whose name merely starts the same is also ordinary content.
+    assert!(
+        !hefty_search::watcher::is_within_any(
+            Path::new("/selected/root/appdata/indexes/notes.txt"),
+            &private
+        ),
+        "a path-sharing prefix must not be excluded"
     );
 }
 
@@ -440,4 +466,476 @@ fn a_burst_far_larger_than_the_queue_converges_to_the_correct_corpus() {
         .total
             == 400
     });
+}
+
+// ---------------------------------------------------------------------------
+// Gap 1: a selected ANCESTOR that contains this app's own private directories.
+// ---------------------------------------------------------------------------
+
+/// Marker planted inside each private directory. It must never be searchable.
+const PRIVATE_MARKER: &str = "privatel3ak";
+
+/// A fixture whose SELECTED ROOT is an ancestor of the index, scratch and model
+/// directories, which is the case that breaks a naive watcher: every internal
+/// write lands inside the watched tree.
+struct AncestorFixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    state: AppState,
+    watcher: WatchController,
+}
+
+impl AncestorFixture {
+    fn new(seed: u8, user_files: usize) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // The selected root CONTAINS the private tree, three levels down.
+        let root = dir.path().join("vault");
+        let private = root.join("appdata");
+        let index_dir = private.join("index");
+        fs::create_dir_all(index_dir.join("scratch")).unwrap();
+        fs::create_dir_all(private.join("models")).unwrap();
+        // Indexable content in every private location, so a leak is detectable.
+        fs::write(index_dir.join("leak-index.txt"), PRIVATE_MARKER).unwrap();
+        fs::write(
+            index_dir.join("scratch").join("leak-scratch.txt"),
+            PRIVATE_MARKER,
+        )
+        .unwrap();
+        fs::write(
+            private.join("models").join("leak-models.txt"),
+            PRIVATE_MARKER,
+        )
+        .unwrap();
+
+        // Ordinary user content at the top level of the selected root.
+        for i in 0..user_files {
+            fs::write(
+                root.join(format!("user-{i:04}.txt")),
+                format!("payload {i}"),
+            )
+            .unwrap();
+        }
+
+        let state = AppState::open_for_test(index_dir, private.join("models"), seed).unwrap();
+        add_folders_impl(&state, vec![root.to_string_lossy().into_owned()]).unwrap();
+        index_folder_sync(&state, &root).unwrap();
+
+        let watcher = WatchController::new(state.scan_context());
+        watcher.sync_to_selected_roots();
+        Self {
+            _dir: dir,
+            root,
+            state,
+            watcher,
+        }
+    }
+
+    fn hits(&self, marker: &str) -> usize {
+        search_impl(
+            &self.state,
+            SearchQuery {
+                query: marker.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .results
+        .len()
+    }
+
+    fn revision(&self) -> u64 {
+        self.state.app_state().unwrap().corpus_revision
+    }
+}
+
+/// The private directories are the exact runtime paths, and they are inside the
+/// selected root. This is the topology the test depends on.
+#[test]
+fn an_ancestor_selection_really_does_contain_the_private_directories() {
+    let f = AncestorFixture::new(31, 3);
+    let private_roots = f.state.private_roots();
+    assert_eq!(private_roots.len(), 3, "index, scratch and models");
+    for r in &private_roots {
+        assert!(
+            r.starts_with(&f.root),
+            "{r:?} must live inside the selected root {:?}",
+            f.root
+        );
+        assert!(r.exists(), "{r:?} must really exist");
+    }
+    assert_eq!(f.watcher.watched_count(), 1, "the ancestor is watched");
+}
+
+/// Private bytes must never be extracted into the corpus, on the manual path or
+/// the watcher path.
+#[test]
+fn private_directory_bytes_are_never_indexed_under_an_ancestor_selection() {
+    let f = AncestorFixture::new(33, 3);
+    assert_eq!(
+        f.hits(PRIVATE_MARKER),
+        0,
+        "content inside the index, scratch and model directories must never be \
+         indexed, even when the selected root contains them.\nerrors: {:?}",
+        f.state.errors.lock().unwrap().clone()
+    );
+    // Prove the corpus is otherwise real, so the zero above is not vacuous.
+    assert_eq!(f.hits("payload"), 3, "ordinary user content IS indexed");
+}
+
+/// The backend's own writes must not retrigger scanning. If they did, the
+/// revision would keep climbing on its own.
+#[test]
+fn internal_writes_do_not_produce_a_scan_feedback_loop() {
+    let f = AncestorFixture::new(35, 3);
+    // Let any first reaction settle, then require the revision to STOP moving.
+    std::thread::sleep(Duration::from_millis(800));
+    let settled = f.revision();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        f.revision(),
+        settled,
+        "the corpus must stop being republished. A feedback loop would show the \
+         revision still climbing."
+    );
+    // Only after the loop question is settled is the leak question asked, so a
+    // failure here names the loop rather than the leak.
+    assert_eq!(f.hits(PRIVATE_MARKER), 0, "and still no private content");
+    // The watch must still be live and still work.
+    fs::write(f.root.join("after-quiet.txt"), "quiescent").unwrap();
+
+    let start = Instant::now();
+    while start.elapsed() < DEADLINE && f.hits("quiescent") == 0 {
+        std::thread::sleep(POLL);
+    }
+    assert_eq!(
+        f.hits("quiescent"),
+        1,
+        "a real edit must still be noticed after the quiet period"
+    );
+}
+
+/// A user directory that merely shares a name with a private one is ordinary
+/// content and must stay indexed. Blanket name-based exclusion would break this.
+#[test]
+fn a_user_folder_named_like_a_private_one_is_still_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    // Same names as the private directories, but NOT the runtime private paths.
+    fs::create_dir_all(root.join("index")).unwrap();
+    fs::create_dir_all(root.join("scratch")).unwrap();
+    fs::create_dir_all(root.join("models")).unwrap();
+    fs::write(root.join("index").join("real.txt"), "usermodelkite").unwrap();
+    fs::write(root.join("scratch").join("real.txt"), "userscrapkite").unwrap();
+    fs::write(root.join("models").join("real.txt"), "usermodelkite").unwrap();
+
+    let private = dir.path().join("appdata");
+    fs::create_dir_all(&private).unwrap();
+    let state = AppState::open_for_test(private.join("index"), private.join("models"), 37).unwrap();
+    add_folders_impl(&state, vec![root.to_string_lossy().into_owned()]).unwrap();
+    index_folder_sync(&state, &root).unwrap();
+
+    let hits = |m: &str| {
+        search_impl(
+            &state,
+            SearchQuery {
+                query: m.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .results
+        .len()
+    };
+    assert_eq!(
+        hits("usermodelkite"),
+        2,
+        "a user 'models' dir is ordinary content"
+    );
+    assert_eq!(
+        hits("userscrapkite"),
+        1,
+        "a user 'scratch' dir is ordinary content"
+    );
+    // The runtime private roots are elsewhere entirely and were never indexed.
+    assert_eq!(
+        hits(PRIVATE_MARKER),
+        0,
+        "no private content entered the corpus"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gap 2: reopen the encrypted store and resume persisted roots.
+// ---------------------------------------------------------------------------
+
+/// Reopen the same encrypted store with the same test key and resume the
+/// persisted selection with no re-selection. A real disk edit must publish and
+/// search.
+#[test]
+fn a_reopened_store_resumes_persisted_roots_and_publishes_a_real_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("manifest.txt"), format!("original {OLD_MARKER}")).unwrap();
+
+    let index_dir = dir.path().join("appdata").join("index");
+    let model_root = dir.path().join("appdata").join("models");
+
+    // Session one: select and index, then close cleanly.
+    {
+        let state = AppState::open_for_test(index_dir.clone(), model_root.clone(), 41).unwrap();
+        add_folders_impl(&state, vec![root.to_string_lossy().into_owned()]).unwrap();
+        index_folder_sync(&state, &root).unwrap();
+        assert_eq!(
+            search_impl(
+                &state,
+                SearchQuery {
+                    query: OLD_MARKER.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .results
+            .len(),
+            1,
+            "session one must index the original"
+        );
+        // Closing here releases every file handle, exactly as an app quit does.
+    }
+
+    // The store on disk must be genuinely encrypted: the indexed body text may
+    // not appear in plaintext.
+    let mut blob = Vec::new();
+    for entry in fs::read_dir(&index_dir).unwrap() {
+        let p = entry.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        if name.ends_with(".sqlite") || name.ends_with(".sqlite-wal") {
+            blob.extend_from_slice(&fs::read(&p).unwrap());
+        }
+    }
+    assert!(
+        find(&blob, OLD_MARKER.as_bytes()).is_none(),
+        "indexed text must not be readable in the on-disk store"
+    );
+    assert!(
+        find(&blob, root.to_string_lossy().as_bytes()).is_none(),
+        "the indexed path must not be readable in the on-disk store"
+    );
+
+    // Session two: reopen and resume, with NO re-selection.
+    let state = AppState::open_for_test(index_dir, model_root, 41).unwrap();
+    let persisted: Vec<String> = state
+        .store
+        .folders()
+        .unwrap()
+        .into_iter()
+        .map(|(_, path)| path.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        persisted,
+        vec![root.to_string_lossy().into_owned()],
+        "the selection must survive a reopen"
+    );
+    assert_eq!(
+        search_impl(
+            &state,
+            SearchQuery {
+                query: OLD_MARKER.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .results
+        .len(),
+        1,
+        "the reopened corpus must still find the original body"
+    );
+
+    // Resume the watcher exactly as startup does, from the persisted selection.
+    let watcher = WatchController::new(state.scan_context());
+    watcher.sync_to_selected_roots();
+    assert_eq!(
+        watcher.watched_count(),
+        1,
+        "the persisted root must resume without re-selection"
+    );
+    let before = state.app_state().unwrap().corpus_revision;
+
+    // A real edit on disk, with no re-selection and no manual refresh.
+    fs::write(root.join("manifest.txt"), format!("revised {NEW_MARKER}")).unwrap();
+
+    let start = Instant::now();
+    let mut last = String::new();
+    while start.elapsed() < DEADLINE {
+        if search_impl(
+            &state,
+            SearchQuery {
+                query: NEW_MARKER.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .results
+        .len()
+            == 1
+        {
+            break;
+        }
+        last = format!("revision {}", state.app_state().unwrap().corpus_revision);
+        std::thread::sleep(POLL);
+    }
+    let new_hits = search_impl(
+        &state,
+        SearchQuery {
+            query: NEW_MARKER.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .results
+    .len();
+    assert_eq!(
+        new_hits, 1,
+        "the resumed watcher must publish a real edit. {last}"
+    );
+    assert!(
+        state.app_state().unwrap().corpus_revision > before,
+        "publication must advance the revision"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gap 3: the in-flight revocation race.
+// ---------------------------------------------------------------------------
+
+/// Remove a folder while a rescan for it is genuinely in flight. No record for
+/// that folder may ever reappear afterwards.
+///
+/// The race is forced deterministically: the test waits on the REAL scan
+/// progress handle until it has processed at least one file, so the removal
+/// provably lands mid-scan rather than after it.
+#[test]
+fn removing_a_folder_during_an_in_flight_scan_never_resurrects_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    // Enough files that the scan is still running when we intervene.
+    const N: usize = 400;
+    for i in 0..N {
+        fs::write(
+            root.join(format!("f-{i:04}.txt")),
+            format!("{OLD_MARKER} {i}"),
+        )
+        .unwrap();
+    }
+
+    let state = AppState::open_for_test(
+        dir.path().join("appdata").join("index"),
+        dir.path().join("appdata").join("models"),
+        43,
+    )
+    .unwrap();
+    add_folders_impl(&state, vec![root.to_string_lossy().into_owned()]).unwrap();
+    index_folder_sync(&state, &root).unwrap();
+    let folder_id = state.store.folders().unwrap()[0].0.clone();
+    // Every file carries the marker and search caps its result count, so the
+    // precondition is "found something", not an exact number.
+    let before = search_impl(
+        &state,
+        SearchQuery {
+            query: OLD_MARKER.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .results
+    .len();
+    assert!(
+        before >= 1,
+        "fixture precondition: the folder is indexed (got {before})"
+    );
+
+    let ctx = state.scan_context();
+    let watcher = WatchController::new(ctx.clone());
+    watcher.sync_to_selected_roots();
+    assert_eq!(watcher.watched_count(), 1);
+
+    // Force a rescan, then wait for it to be demonstrably mid-flight.
+    fs::write(root.join("trigger.txt"), format!("{OLD_MARKER} trigger")).unwrap();
+
+    let start = Instant::now();
+    let mut saw_progress = None;
+    while start.elapsed() < DEADLINE {
+        if let Some(p) = ctx.scan_progress.lock().unwrap().clone() {
+            let snap = p.snapshot();
+            if snap.processed >= 1 {
+                saw_progress = Some(snap);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let progress = saw_progress.unwrap_or_else(|| {
+        panic!(
+            "no in-flight scan was observed within {DEADLINE:?}; the race could \
+             not be forced"
+        )
+    });
+    assert!(
+        progress.processed < N as u64,
+        "the scan must still be mid-flight when the removal lands (processed {} of {N})",
+        progress.processed
+    );
+
+    // The removal, exactly as the command performs it: revoke the watch first,
+    // then delete the folder rows.
+    watcher.unwatch(&folder_id);
+    remove_folder_impl(&state, folder_id.clone()).unwrap();
+
+    // From here on, nothing for that folder may come back. Sample repeatedly
+    // rather than once, so a resurrection that lands late is still caught.
+    let settled = Instant::now();
+    let mut worst = 0usize;
+    while settled.elapsed() < Duration::from_millis(3000) {
+        worst = worst.max(
+            search_impl(
+                &state,
+                SearchQuery {
+                    query: OLD_MARKER.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .results
+            .len(),
+        );
+        std::thread::sleep(POLL);
+    }
+    assert_eq!(
+        worst, 0,
+        "records for a removed folder reappeared after remove_folder returned"
+    );
+
+    // And the store itself must be clean, not just the published corpus.
+    let remaining = state.store.folders().unwrap();
+    assert!(
+        remaining.iter().all(|(id, _)| id != &folder_id),
+        "the folder must not be authorized again"
+    );
+    let snapshot = state.store.load_all().unwrap().0;
+    assert!(
+        snapshot.iter().all(|r| r.meta.folder_id != folder_id),
+        "no record may remain in the store for the removed folder, got {}",
+        snapshot.len()
+    );
+}
+
+/// Tiny byte search, so the encryption check does not need a helper crate.
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
