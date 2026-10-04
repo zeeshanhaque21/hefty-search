@@ -7,11 +7,12 @@ Checks the frontend's Tauri wire envelopes through the **real** production comma
 Real in this harness:
 
 - the production `#[tauri::command]` wrappers on
-  `hefty_search::commands::{search, image_search, update_settings, rename_file, get_preview, remove_folder}`
+  `hefty_search::commands::{search, image_search, update_settings, rename_file, get_preview, remove_folder, get_state}`
 - `tauri::generate_handler!` dispatch and argument-name resolution
 - real `serde` deserialization of `SearchQuery`, `ImageSearchQuery`, and `SettingsPatch`
 - real `AppState`, `Store`, `SearchIndex`
 - encrypted cached media occurrence metadata and bounded transcript/poster serialization
+- corpusRevision serialization and stable state/settings polls under MockRuntime
 
 NOT proven:
 
@@ -74,7 +75,7 @@ TMP="$PWD/.local/frontend-ipc/tmp" \
 TEMP="$PWD/.local/frontend-ipc/tmp" \
 HEFTY_IPC_CAPTURE="$PWD/.local/frontend-ipc/capture-check/envelopes.json" \
 rtk proxy cargo test --manifest-path scripts/verification/ipc-probe/Cargo.toml \
-  --locked --test transport --test media_transport -- --test-threads=1
+  --locked --test transport --test media_transport --test corpus_transport -- --test-threads=1
 ```
 
 This crate is its own workspace with a path dependency on ../../../src-tauri.
@@ -89,7 +90,7 @@ update_settings accepts a typed partial SettingsPatch, preserves omitted fields,
 The transport tests exercise actual mutation and concurrent patch preservation rather than the historical partial-settings rejection.
 No frontend read-merge-write workaround is needed or permitted.
 
-search, image_search, update_settings, get_preview, remove_folder, and rename_file are registered in this probe.
+search, image_search, update_settings, get_preview, remove_folder, rename_file, and get_state are registered in this probe.
 The scalar tests require production-handler outcomes, not merely an error lacking the words invalid args.
 An unknown-command negative control prevents lookup failures from being misreported as argument-binding success.
 See docs/verification/ for executed counts and the separate native protocol and desktop acceptance boundaries.

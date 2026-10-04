@@ -8,7 +8,8 @@ The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
 Coordinator media helper, browser playback, and production-wrapper transport gates pass; fresh Muse reviews remain rate-limited without verdicts.
-Disjoint Space Bunny production-dispatch admission, backend/frontend corpus-revision, and cheap-readiness polling lanes are active.
+Coordinator bounded dispatch, corpus publication/idle refresh, cheap readiness, and 29 native wrapper gates now pass.
+Unsigned native bundle generation failed in the ONNX Runtime linker path; a disjoint bounded packaging diagnosis is active.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -27,17 +28,18 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Coordinator 209 tests + twelve E2E pass before corpus-revision work; Muse blocked | Coordinator / blocked Muse |
-| Tauri backend and encrypted index | Coordinator 163 unit + twenty indexing tests pass; scoped rescan and removal repairs verified | Coordinator / blocked Muse |
+| Frontend and desktop search UX | Coordinator 228 tests + twelve E2E pass including fully idle revision refresh; Muse blocked | Coordinator / blocked Muse |
+| Tauri backend and encrypted index | Coordinator 163 unit + twenty-four indexing tests pass; scoped rescan, cached transcript, and publication verified | Coordinator / blocked Muse |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
-| Integration and native macOS validation | Coordinator 28 production-wrapper tests and six namespace tests pass; native app validation pending | Coordinator / blocked Muse |
+| Integration and native macOS validation | Coordinator 29 production-wrapper tests and six namespace tests pass; native rendering remains locked | Coordinator / blocked Muse |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
-| Timestamped media indexing/search | Coordinator real-WAV helper bytes/ranges, selected transcript and persistence gates pass; dispatch admission repair active | Space Bunny protocol |
+| Timestamped media indexing/search | Coordinator selected-WAV bytes/ranges, cached transcript, and seven bounded dispatcher cases pass; native route unproved | Coordinator / blocked Muse |
 | Model loading latency | Coordinator pinned input, 56 ordinary tests and cache controls pass; FFI reviewer rate-limited and app timing open | Coordinator / blocked Muse |
 | Media preview UI | Coordinator real browser decoding/seek and compact preview checks pass; native playback remains open | Coordinator / blocked Muse |
 | Media metadata transport | Unknown-handler gap reproduced and repaired; coordinator nineteen transport + nine media cases pass | Coordinator / blocked Muse |
-| Corpus publication freshness | Receiver builder tests pass; fully idle observation and native publication proof active; no watchers | Space Bunny backend/UI |
-| Readiness polling | Loaded-session status is cheap; unloaded full-cache verification still needs removal from polls | Space Bunny inference |
+| Corpus publication freshness | Coordinator background publication, real state wrapper, and fully idle UI gates pass; no watchers or overlapping-build ordering proof | Coordinator / blocked Muse |
+| Readiness polling | Coordinator 59 ordinary tests and seven explicit ignores pass; truthful status no longer verifies cache; load integrity retained | Coordinator / blocked Muse |
+| Native packaging | Actual unsigned debug bundle fails ONNX Runtime linkage; bounded manifest/runtime diagnosis active | Space Bunny packaging |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -94,6 +96,12 @@ Exact WIP 0376dc9 frontend CI fails the new republished.jpg freshness regression
 Remote evidence and the still-locked console are recorded in docs/verification/043-in-progress-revision-ci.md.
 The receiver-only revision tests do not prove fully idle observation, and unloaded native status still hashes the cache on each state request.
 The narrowly granted idle polling and cheap truthful readiness repairs are in docs/verification/044-idle-refresh-and-readiness-boundary.md.
+The idle UI now passes coordinator 228-unit/twelve-browser checks, and the real get_state wrapper publication sample passes.
+Background publication repair, remaining full backend lint, and the opt-in readiness fixture correction are recorded in docs/verification/046-corpus-publication-and-idle-rerun.md.
+Cheap readiness now passes coordinator representative, actual-cache prerequisite, tokenizer digest, 59 ordinary cases, format, and clippy.
+The corrected named-target counts and discarded measurement limits are in docs/verification/047-coordinator-cheap-readiness.md.
+The final bounded dispatcher, updated backend targets, and 29 native wrapper reruns pass as recorded in docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md.
+Actual unsigned debug app generation then failed; the non-inherited native link result and packaging assignment are in docs/verification/049-native-bundle-link-failure.md.
 
 ## Backend handoff
 

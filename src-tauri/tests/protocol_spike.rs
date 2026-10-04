@@ -273,10 +273,18 @@ fn production_registers_the_same_scheme_and_the_same_helper() {
         registers,
         "the production builder must register the media scheme on the same constant the tests use"
     );
+    // The callback body used to call `serve_media` directly. It now calls
+    // `dispatch_media`, which admits before spawning and then calls the same
+    // `serve_media` the tests exercise. Both names are pinned, so neither a
+    // removal of the dispatcher nor a fork of the serving core can pass this.
     assert!(
-        flat.contains("media::serve_media( &store, &request)")
-            || flat.contains("media::serve_media(&store, &request)"),
-        "production must call the exact helper the tests exercised, not a copy"
+        flat.contains("media::dispatch_media( &media_store,")
+            || flat.contains("media::dispatch_media(&media_store,"),
+        "production must call the shared bounded dispatcher, not its own copy"
+    );
+    assert!(
+        flat.contains("media::dispatch_media"),
+        "the dispatcher seam must remain reachable from the registration"
     );
     // No port, no listener, no daemon: byte serving stays in-process.
     for forbidden in ["TcpListener", "std::net::", "bind("] {

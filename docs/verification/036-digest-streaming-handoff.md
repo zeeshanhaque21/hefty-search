@@ -12,7 +12,7 @@ New comparisons cover 64/65-byte boundaries, one-megabyte read boundaries, and t
 A same-size final-byte flip changes the digest, and missing-file/directory access returns typed I/O errors.
 The real pinned-tokenizer digest case is a separate explicit ignored test and passed against actual 711649-byte cached input.
 
-The worker reports sixteen library tests, nine unit tests, twenty preprocessing tests, and twelve URL-policy tests passing, with five explicitly ignored cases in the library run.
+The worker reports sixteen library tests, twenty unit tests, nine preprocessing tests, and twelve URL-policy tests passing, with five explicitly ignored cases in the library run.
 Format, clippy with warnings denied, and library check passed in that handoff.
 The coordinator has not yet independently rerun these new Rust cases.
 

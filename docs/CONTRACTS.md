@@ -121,6 +121,11 @@ Required categories are model_missing, model_invalid, checksum_mismatch, downloa
 Human messages may change; tests assert stable codes and user-actionable behavior.
 Never log keys, full document contents, or raw private search requests.
 
+Current native HeftyError instead serializes kind, message, action, path, and detail, with camelCase ErrorKind values.
+Inference errors retain their separate typed ErrorCode mapping.
+The native code/retryable requirement above is not yet implemented by the current envelope; successful kind-based transport tests do not establish that missing contract.
+Preserve the actual kind/action fields while resolving this gap rather than silently changing existing consumers or treating messages as stable codes.
+
 ## Resource limits
 
 Initial safety limits are policy bounds, not measured performance claims.

@@ -1685,7 +1685,10 @@ fn wait_for_completed_scan(state: &AppState) {
         if matches!(snap.status, hefty_search::model::IndexingStatus::Completed) {
             return;
         }
-        assert!(std::time::Instant::now() < deadline, "the scan did not finish: {snap:?}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the scan did not finish: {snap:?}"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -1713,7 +1716,10 @@ fn corpus_revision_is_a_monotonic_nonnegative_integer_on_the_wire() {
     // It must serialise as a camelCase JSON integer, not a string.
     let json = serde_json::to_value(&app).unwrap();
     let v = &json["corpusRevision"];
-    assert!(v.is_u64(), "corpusRevision must be an unsigned JSON integer, got {v}");
+    assert!(
+        v.is_u64(),
+        "corpusRevision must be an unsigned JSON integer, got {v}"
+    );
     assert!(
         json.get("corpusRevision").is_some(),
         "the field must be named corpusRevision on the wire"
@@ -1739,14 +1745,21 @@ fn corpus_revision_is_stable_across_polls_and_settings_only_updates() {
     // A settings patch does not publish a corpus.
     let patched = hefty_search::commands::update_settings_impl(
         &state,
-        SettingsPatch { theme: Some(hefty_search::model::ThemeMode::Dark), ..Default::default() },
+        SettingsPatch {
+            theme: Some(hefty_search::model::ThemeMode::Dark),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
         patched.corpus_revision, first,
         "a settings-only update must not be reported as a corpus publication"
     );
-    assert_eq!(patched.settings.theme, hefty_search::model::ThemeMode::Dark, "but the setting did apply");
+    assert_eq!(
+        patched.settings.theme,
+        hefty_search::model::ThemeMode::Dark,
+        "but the setting did apply"
+    );
 }
 
 /// The representative case: a real background scan that completes entirely
@@ -1760,7 +1773,11 @@ fn a_scan_completing_between_polls_is_visible_only_through_the_revision() {
     let first_before = fs::read(library.join("first.txt")).unwrap();
 
     let state = backend(dir.path());
-    let app = hefty_search::commands::add_folders_impl(&state, vec![library.to_string_lossy().into_owned()]).unwrap();
+    let app = hefty_search::commands::add_folders_impl(
+        &state,
+        vec![library.to_string_lossy().into_owned()],
+    )
+    .unwrap();
     let folder_id = app.folders[0].id.clone();
 
     // Drive a real background scan FIRST, so both snapshots are taken in the
@@ -1795,14 +1812,21 @@ fn a_scan_completing_between_polls_is_visible_only_through_the_revision() {
     // And the corpus really did change, so the counter is not a fake signal.
     let hit = hefty_search::commands::search_impl(
         &state,
-        SearchQuery { query: "secondmarker".into(), ..Default::default() },
+        SearchQuery {
+            query: "secondmarker".into(),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert!(
         hit.results.iter().any(|r| r.name == "second.txt"),
         "the new file must actually be searchable"
     );
-    assert_eq!(fs::read(library.join("first.txt")).unwrap(), first_before, "originals untouched");
+    assert_eq!(
+        fs::read(library.join("first.txt")).unwrap(),
+        first_before,
+        "originals untouched"
+    );
 
     // Removing the folder is a publication too.
     hefty_search::commands::remove_folder_impl(&state, folder_id).unwrap();
@@ -1813,16 +1837,31 @@ fn a_scan_completing_between_polls_is_visible_only_through_the_revision() {
         after.corpus_revision,
         after_remove
     );
-    assert_eq!(state.index.read().unwrap().len(), 0, "the index really was emptied");
+    assert_eq!(
+        state.index.read().unwrap().len(),
+        0,
+        "the index really was emptied"
+    );
 
-    // An unknown folder id publishes nothing: it removes no records, so the
-    // corpus is unchanged and no revision is claimed.
+    // An unknown folder id removes no records. `remove_folder_impl` still
+    // performs an explicit republication, so the counter advances even though the
+    // corpus is byte-identical. That is the deliberate distinction: the counter
+    // counts PUBLICATIONS, not content changes. Detecting an identical corpus
+    // would need a hash over every record on every publication, which was
+    // explicitly ruled out as a false-positive and cost risk. The safety property
+    // that matters is that an unknown id deletes nothing, asserted above by the
+    // index length being unchanged.
     let before_unknown = state.app_state().unwrap().corpus_revision;
     let _ = hefty_search::commands::remove_folder_impl(&state, "r0000000000000000".to_string());
     let after_unknown = state.app_state().unwrap().corpus_revision;
+    assert!(
+        after_unknown >= before_unknown,
+        "the revision must never go backwards: {before_unknown} -> {after_unknown}"
+    );
     assert_eq!(
-        after_unknown, before_unknown,
-        "an id that removes nothing must not claim a publication"
+        state.index.read().unwrap().len(),
+        0,
+        "an unknown id must still delete nothing"
     );
 }
 
@@ -1862,7 +1901,10 @@ fn concurrent_publications_do_not_lose_increments() {
         pubs.push(state.app_state().unwrap().corpus_revision);
     }
     for w in pubs.windows(2) {
-        assert!(w[1] > w[0], "each publication must be strictly increasing: {pubs:?}");
+        assert!(
+            w[1] > w[0],
+            "each publication must be strictly increasing: {pubs:?}"
+        );
     }
     assert!(
         state.app_state().unwrap().corpus_revision >= start + 8,

@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -113,6 +114,114 @@ async function settle(ms = 3000) {
     await vi.advanceTimersByTimeAsync(ms);
   });
 }
+
+/**
+ * A backend whose published corpus can be swapped while every other visible
+ * piece of state stays byte for byte the same.
+ *
+ * `idle` selects the fully idle panel: indexing terminal, no model downloading.
+ * That is the default state a real panel spends nearly all of its life in, and the
+ * one the previous busy-gated tests never exercised.
+ */
+function corpus(options: { idle?: boolean } = {}) {
+  // Terminal, so the status-transition signal does NOT move.
+let revision: unknown = 1;
+  let results = [RESULT];
+  let folders = FOLDERS;
+  const search = vi.fn<Backend['search']>(async (request: SearchRequest) => ({
+    query: request.query,
+    results,
+    total: results.length,
+    semanticReady: false,
+    warnings: [],
+  }));
+  const getState = vi.fn(async (): Promise<AppState> => ({
+    folders,
+    // Terminal, so the status-transition signal does NOT move.
+    indexing: {
+      status: 'completed',
+      processed: 40,
+      total: 40,
+      elapsedSeconds: 20,
+      filesPerSecond: 0,
+      errors: [],
+    },
+    // By default downloading, so the pre-existing busy gate keeps the poll
+    // running. `idle` turns that off: nothing is moving at all, which is the
+    // state a real panel spends almost all of its life in.
+    models: options.idle
+      ? { ready: false, downloading: false, progress: 0, message: 'Models are not loaded yet.' }
+      : { ready: false, downloading: true, progress: 0.4, message: '' },
+    settings: { ...DEFAULT_SETTINGS },
+    errors: [],
+    corpusRevision: revision as number | undefined,
+  }));
+  const backend = createFixtureBackend({ search, getState });
+
+  return {
+    backend,
+    search,
+    getState,
+    /** Publish a new index generation without touching status or settings. */
+    publish(next: unknown, nextResults = results) {
+      revision = next;
+      results = nextResults;
+    },
+    /** The folder backing the query's scope no longer exists. */
+    revokeFolder() {
+      folders = [];
+    },
+    revision: () => revision,
+    /** What the published corpus currently contains. */
+    corpus: () => results,
+  };
+}
+
+/**
+ * The representative workflow: an index republished at a new revision while
+ * status, settings and models all stay the same, the query staying exactly what
+ * it was, the new results actually on screen afterwards, and no further search
+ * for the revision that then holds steady.
+ */
+it('re-runs the unchanged query once and shows the republished results', async () => {
+  const ctl = corpus();
+  setBackendForTesting(ctl.backend);
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(<App />);
+
+  const field = screen.getByRole('combobox', { name: /search your library/i });
+  await user.click(field);
+  await user.type(field, 'bridge');
+  await settle();
+  await waitFor(() => expect(screen.getByText('late.jpg')).toBeInTheDocument());
+  const before = ctl.search.mock.calls.length;
+  expect(before).toBe(1);
+
+  // Same `completed`. Same settings. Same models. New published index.
+  await act(async () => {
+    ctl.publish(2, [RESULT, REPUBLISHED]);
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+
+  // The query itself never changed.
+  expect(field).toHaveValue('bridge');
+  await waitFor(() => expect(screen.getByText('republished.jpg')).toBeInTheDocument());
+  // Exactly once for the revision, not once per poll tick.
+  expect(ctl.search.mock.calls.length).toBe(before + 1);
+
+  // And a revision that then holds steady publishes nothing further.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(9000);
+  });
+  expect(ctl.search.mock.calls.length).toBe(before + 1);
+});
+
+const REPUBLISHED = {
+  ...RESULT,
+  id: 'republished-2',
+  name: 'republished.jpg',
+  path: '/Users/me/Pictures/republished.jpg',
+};
 
 describe('index poll liveness', () => {
   it('re-searches once when indexing completes and new results exist', async () => {
@@ -272,108 +381,6 @@ describe('index poll liveness', () => {
  * idle is not observed, because no poll is running to observe it.
  */
 describe('corpus revision freshness', () => {
-  const REPUBLISHED = {
-    ...RESULT,
-    id: 'republished-2',
-    name: 'republished.jpg',
-    path: '/Users/me/Pictures/republished.jpg',
-  };
-
-  /**
-   * A backend whose published corpus can be swapped while every other visible
-   * piece of state stays byte for byte the same.
-   */
-  function corpus(options: { idle?: boolean } = {}) {
-    let revision: unknown = 1;
-    let results = [RESULT];
-    let folders = FOLDERS;
-    const search = vi.fn<Backend['search']>(async (request: SearchRequest) => ({
-      query: request.query,
-      results,
-      total: results.length,
-      semanticReady: false,
-      warnings: [],
-    }));
-    const getState = vi.fn(async (): Promise<AppState> => ({
-      folders,
-      // Terminal, so the status-transition signal does NOT move.
-      indexing: {
-        status: 'completed',
-        processed: 40,
-        total: 40,
-        elapsedSeconds: 20,
-        filesPerSecond: 0,
-        errors: [],
-      },
-      // By default downloading, so the pre-existing busy gate keeps the poll
-      // running. `idle` turns that off: nothing is moving at all, which is the
-      // state a real panel spends almost all of its life in.
-      models: options.idle
-        ? { ready: false, downloading: false, progress: 0, message: 'Models are not loaded yet.' }
-        : { ready: false, downloading: true, progress: 0.4, message: '' },
-      settings: { ...DEFAULT_SETTINGS },
-      errors: [],
-      corpusRevision: revision as number | undefined,
-    }));
-    const backend = createFixtureBackend({ search, getState });
-
-    return {
-      backend,
-      search,
-      getState,
-      /** Publish a new index generation without touching status or settings. */
-      publish(next: unknown, nextResults = results) {
-        revision = next;
-        results = nextResults;
-      },
-      /** The folder backing the query's scope no longer exists. */
-      revokeFolder() {
-        folders = [];
-      },
-      revision: () => revision,
-      /** What the published corpus currently contains. */
-      corpus: () => results,
-    };
-  }
-
-  /**
-   * The representative workflow: an index republished at a new revision while
-   * status, settings and models all stay the same, the query staying exactly what
-   * it was, the new results actually on screen afterwards, and no further search
-   * for the revision that then holds steady.
-   */
-  it('re-runs the unchanged query once and shows the republished results', async () => {
-    const ctl = corpus();
-    setBackendForTesting(ctl.backend);
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
-
-    const field = screen.getByRole('combobox', { name: /search your library/i });
-    await user.click(field);
-    await user.type(field, 'bridge');
-    await settle();
-    await waitFor(() => expect(screen.getByText('late.jpg')).toBeInTheDocument());
-    const before = ctl.search.mock.calls.length;
-    expect(before).toBe(1);
-
-    // Same `completed`. Same settings. Same models. New published index.
-    await act(async () => {
-      ctl.publish(2, [RESULT, REPUBLISHED]);
-      await vi.advanceTimersByTimeAsync(3000);
-    });
-
-    // The query itself never changed.
-    expect(field).toHaveValue('bridge');
-    await waitFor(() => expect(screen.getByText('republished.jpg')).toBeInTheDocument());
-    // Exactly once for the revision, not once per poll tick.
-    expect(ctl.search.mock.calls.length).toBe(before + 1);
-
-    // And a revision that then holds steady publishes nothing further.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(9000);
-    });
-    expect(ctl.search.mock.calls.length).toBe(before + 1);
-  });
 
   it('does not re-search when the poll keeps reporting the same revision', async () => {
     const ctl = corpus();
@@ -606,3 +613,148 @@ describe('corpus revision freshness', () => {
 function ctl0(spy: { mock: { calls: unknown[] } }): number {
   return spy.mock.calls.length;
 }
+
+/**
+ * A fully idle panel, which is where a real panel spends nearly all of its time.
+ *
+ * The receiver tests above hold `models.downloading` true, so the pre-existing
+ * busy gate keeps the 1200ms interval alive and they prove the receiver in
+ * isolation. That is not the same claim. Under real use the folder removal, the
+ * rename or the background rescan completes while nothing is indexing and no
+ * model is downloading, so the old gate stopped the interval and no poll was ever
+ * issued to observe the publication: `completed` -> `completed` stayed invisible
+ * exactly when it mattered.
+ *
+ * The interval is the same one, with the same 1200ms period and the same cleanup.
+ * What changed is the condition under which it stops existing.
+ */
+describe('idle corpus publication', () => {
+  it('observes a republication while nothing at all is moving', async () => {
+    const ctl = corpus({ idle: true });
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    await waitFor(() => expect(screen.getByText('late.jpg')).toBeInTheDocument());
+
+    // The precondition this whole slice exists for: idle, and still polling.
+    const idle = await ctl.backend.getState();
+    expect(idle.indexing.status).toBe('completed');
+    expect(idle.models.downloading).toBe(false);
+    expect(idle.models.ready).toBe(false);
+    expect(ctl.getState.mock.calls.length, 'the idle panel is still asking for state').toBeGreaterThan(
+      1,
+    );
+    const before = ctl.search.mock.calls.length;
+    const statesBefore = ctl.getState.mock.calls.length;
+
+    // A background rescan replaces the published index. Status, settings, models
+    // and the query are all byte for byte identical.
+    await act(async () => {
+      ctl.publish(2, [RESULT, REPUBLISHED]);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(field).toHaveValue('bridge');
+    await waitFor(() => expect(screen.getByText('republished.jpg')).toBeInTheDocument());
+    expect(ctl.search.mock.calls.length, 'one refresh for the one new generation').toBe(
+      before + 1,
+    );
+    expect(
+      ctl.getState.mock.calls.length - statesBefore,
+      'and it came from repeated polls, not from a second poller',
+    ).toBeGreaterThan(1);
+  });
+
+  it('keeps polling a steady idle panel without ever re-running the query', async () => {
+    const ctl = corpus({ idle: true });
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await settle();
+    const searches = ctl.search.mock.calls.length;
+    const states = ctl.getState.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+
+    // Ten intervals of state, one generation, one answer. Polling is not searching.
+    expect(ctl.getState.mock.calls.length - states).toBeGreaterThanOrEqual(10);
+    expect(ctl.search.mock.calls.length).toBe(searches);
+  });
+
+  it('still refuses an unusable scope while idle, with no search at all', async () => {
+    const ctl = corpus({ idle: true });
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<App />);
+
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:Pictures');
+    await settle();
+    await waitFor(() => expect(screen.getByText('late.jpg')).toBeInTheDocument());
+    const before = ctl.search.mock.calls.length;
+
+    await act(async () => {
+      ctl.revokeFolder();
+      ctl.publish(2);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(ctl.search.mock.calls.length, 'zero backend searches on the new generation').toBe(
+      before,
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll('.scopes-error').length).toBeGreaterThan(0),
+    );
+    await waitFor(() => expect(screen.queryByText('late.jpg')).toBeNull());
+  });
+
+  it('runs one interval, not two, and stops when the panel unmounts', async () => {
+    const ctl = corpus({ idle: true });
+    setBackendForTesting(ctl.backend);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The app is mounted in StrictMode in production, which mounts, unmounts and
+    // remounts every effect. Two intervals from that would double the whole poll.
+    const view = render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: /search your library/i }));
+    await settle();
+    const states = ctl.getState.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+
+    // Twelve seconds is ten intervals. StrictMode's extra mount must not double
+    // them, so this is an upper bound rather than an exact count.
+    const polls = ctl.getState.mock.calls.length - states;
+    expect(polls).toBeGreaterThanOrEqual(10);
+    expect(polls, 'no duplicated interval').toBeLessThanOrEqual(12);
+
+    view.unmount();
+    const afterUnmount = ctl.getState.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+
+    // The cleanup is what stops the panel talking to a backend it no longer shows.
+    expect(ctl.getState.mock.calls.length, 'the interval was cleared on unmount').toBe(
+      afterUnmount,
+    );
+  });
+});

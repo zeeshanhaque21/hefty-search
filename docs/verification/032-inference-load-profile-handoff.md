@@ -18,7 +18,8 @@ It then used the installed SDK layout and signatures and reports clean debug and
 Those earlier failures make ABI review important even though the final known-answer tests pass.
 Required independent Muse acceptance remains absent; the candidate is WIP, not an accepted shipping integrity path.
 
-The worker reports debug and release runs each passing thirteen library tests, nine unit tests, twenty preprocessing tests, and twelve URL-policy tests.
+The worker's earlier handoff labels the unit/preprocessing targets in reverse; the source baseline contains twenty unit and nine preprocessing tests.
+Its reported debug and release totals were thirteen library, twenty unit, nine preprocessing, and twelve URL-policy tests.
 Format and clippy with warnings denied passed.
 The full real-model suite was not run.
 No root Cargo profile, backend source, frontend source, public manifest pin, or downloaded model changed in this slice.

@@ -117,17 +117,40 @@ export function usePanel() {
     document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
   }, [settings?.reducedMotion, settings]);
 
-  // Poll while something is actually moving, so the panel does not chatter.
-  const indexingBusy = appState?.indexing.status === 'running';
-  const modelsBusy = appState?.models.downloading === true;
-
+  /*
+   * The state poll, for as long as the panel is mounted.
+   *
+   * It used to run only while indexing was `running` or the models were
+   * downloading, on the reasoning that a quiet panel has nothing to ask. That
+   * reasoning was wrong once `corpusRevision` existed. The publication that
+   * matters most is a removal, a rename, a rescan or a delete landing while the
+   * panel sits idle: nothing is indexing, nothing is downloading, the status and
+   * the settings and the models are all identical either side of it, and so the
+   * poll had stopped. The freshness signal existed and was never observed, which
+   * is the same as not having it.
+   *
+   * This is the SAME interval with the SAME 1200ms period and the SAME cleanup.
+   * Only the condition under which it stops existing changed. There is no second
+   * timer, no separate idle poller, no event subscription and no window listener:
+   * dropping `indexingBusy` and `modelsBusy` from the dependency list also stops
+   * the interval being torn down and rebuilt on every busy transition.
+   *
+   * Cost, stated rather than hidden: one `get_state` per 1200ms for as long as the
+   * panel is open, instead of none when idle. On the native side that currently
+   * costs more than it should, because the model status path re-verifies the whole
+   * cache on every call; that is being fixed in the core, and this lane does not
+   * paper over it by claiming the models are ready.
+   *
+   * Cleanup is load-bearing and unchanged: React StrictMode mounts, unmounts and
+   * remounts this effect, and unmounting the panel must stop it talking to a
+   * backend it no longer shows.
+   */
   useEffect(() => {
-    if (!indexingBusy && !modelsBusy) return undefined;
     const timer = window.setInterval(() => {
       void refreshState();
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [indexingBusy, modelsBusy, refreshState]);
+  }, [refreshState]);
 
   /*
    * What can make a fresh search return something the last one could not.

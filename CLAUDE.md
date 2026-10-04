@@ -16,3 +16,4 @@ Use published folder identifiers, not hashes invented from a caller's noncanonic
 Bound protocol admission before spawning workers; a permit acquired inside a newly created thread bounds serving work but not thread creation.
 Treat viewport geometry and paint visibility separately: unchanged bounds can still be obscured by overlays, and getBoundingClientRect alone can describe hidden details content.
 Do not compare synthetic digest fixtures to real model pins, and keep cache-dependent verification explicitly opt-in while preserving loud failure when selected without its cache.
+Map Cargo result counts to named targets or rerun each target separately; do not infer target names from result-line order or reuse an earlier target's count in a new total.

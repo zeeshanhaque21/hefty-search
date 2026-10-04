@@ -12,7 +12,7 @@ This exercises the 711649-byte tokenizer against its unchanged public digest, no
 
 The selected .local/inference-abi/empty-models directory contained zero entries.
 HEFTY_LOAD_PROFILE_ROOT pointed there while the coordinator ran the ordinary lib, unit, preprocess, and url_policy targets with locked dependencies and one test thread.
-Result: exit zero, fifteen library tests with six explicit ignores, nine unit tests, twenty preprocessing tests, and twelve URL-policy tests passed.
+Result: exit zero, fifteen library tests with six explicit ignores, twenty unit tests, nine preprocessing tests, and twelve URL-policy tests passed.
 Total: 56 passing tests, six explicit ignored cases, and no runtime skip markers.
 The model-dependent profile case moved from the passing set to the opt-in set; no test was deleted or replaced by an early return.
 The public models directory remained present and read-only, so this is selected-root and inspected unit-path proof rather than a claim that the entire machine had no model cache.

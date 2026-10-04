@@ -685,7 +685,7 @@ fn start_scan(state: &Backend) -> Result<()> {
     // unchanged.
     let (index_slot, revision) = state.corpus_handles();
     let store = state.store.clone();
-    let errors = state.errors.clone();
+    let errors = state.background_errors();
     std::thread::spawn(move || {
         for h in handles {
             h.join();
@@ -697,7 +697,10 @@ fn start_scan(state: &Backend) -> Result<()> {
             if !problems.is_empty() {
                 errors.lock().expect("errors lock").extend(problems);
             }
-            Ok(crate::search::SearchIndex::build_with_media(&records, &occurrences))
+            Ok(crate::search::SearchIndex::build_with_media(
+                &records,
+                &occurrences,
+            ))
         }) {
             Ok(built) => crate::state::publish_built_corpus(&index_slot, &revision, built),
             Err(e) => {

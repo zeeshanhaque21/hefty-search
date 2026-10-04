@@ -706,6 +706,14 @@ impl Drop for ServePermit {
     }
 }
 
+/// How many requests are currently admitted and in flight.
+///
+/// Exposed so the bound can be MEASURED rather than inferred from a 503: a
+/// leaked permit would show up here as a count that never returns to baseline.
+pub fn in_flight_requests() -> usize {
+    MEDIA_INFLIGHT.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The refusal handed back when no admission slot is free.
 fn busy_error() -> MediaHttpError {
     MediaHttpError {
@@ -728,13 +736,132 @@ fn busy_error() -> MediaHttpError {
 /// It takes the [`crate::store::Store`] rather than the whole `AppState` so the
 /// registered handler can hold one `Arc<Store>` and move it onto its own bounded
 /// worker, with no borrow of Tauri state escaping onto another thread.
+///
+/// This is the IN-PROCESS path: it takes its own admission permit and runs on
+/// the calling thread. The registered protocol uses [`dispatch_media`] instead,
+/// which takes the permit before spawning and then calls
+/// [`serve_admitted`], so the two share one implementation and one bound.
 pub fn serve_media(
     store: &crate::store::Store,
     req: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
+    match try_acquire_permit() {
+        Some(permit) => serve_admitted(store, req, permit),
+        None => error_response(&busy_error()),
+    }
+}
+
+/// Run one request on an ALREADY-ADMITTED slot.
+///
+/// Taking [`ServePermit`] by value is what stops a double admission: a caller
+/// cannot reach this without having come from [`try_acquire_permit`], so the
+/// permit is consumed exactly once and released when this function returns, on
+/// the error paths and on a panic alike.
+pub fn serve_admitted(
+    store: &crate::store::Store,
+    req: &tauri::http::Request<Vec<u8>>,
+    permit: ServePermit,
+) -> tauri::http::Response<Vec<u8>> {
+    let _permit = permit;
     match try_serve(store, req) {
         Ok(resp) => resp,
         Err(e) => error_response(&e),
+    }
+}
+
+/// How a worker thread is created, injectable only so a test can fail or panic a
+/// spawn without exhausting a real thread table. Production always uses
+/// [`spawn_named_worker`].
+pub type Spawner = fn(Box<dyn FnOnce() + Send + 'static>) -> Result<(), std::io::Error>;
+
+/// The one production worker spawn.
+pub fn spawn_named_worker(task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), std::io::Error> {
+    std::thread::Builder::new()
+        .name("hefty-media".into())
+        .spawn(task)
+        .map(|_| ())
+}
+
+/// Bounded dispatch: admit, then spawn. Exactly the callback the Tauri
+/// registration runs, so this is the code under test rather than a test-only
+/// imitation of it.
+///
+/// The permit is taken BEFORE [`Spawner`] is called, so a burst creates at most
+/// [`MAX_CONCURRENT_MEDIA_REQUESTS`] threads in total rather than one thread per
+/// request that most of then discover they were never allowed to run. Over the
+/// cap, `respond` is called on the CALLING thread with a 503 and no thread is
+/// created, no file is opened and no bytes are read.
+///
+/// `respond` is called exactly once on every path: admitted-and-completed,
+/// admitted-and-panicked, spawn-failed, and refused-when-busy. The responder is
+/// single-use by contract, so it is held in an `Arc<Mutex<Option<_>>>` and moved
+/// into whichever path answers.
+pub fn dispatch_media<F>(
+    store: &std::sync::Arc<crate::store::Store>,
+    req: tauri::http::Request<Vec<u8>>,
+    respond: F,
+) where
+    F: FnOnce(tauri::http::Response<Vec<u8>>) + Send + 'static,
+{
+    dispatch_media_with(store, req, respond, spawn_named_worker)
+}
+
+/// [`dispatch_media`] with an injectable spawner. Same body, same permit, same
+/// bound; only the thread creation is swappable.
+pub fn dispatch_media_with<F>(
+    store: &std::sync::Arc<crate::store::Store>,
+    req: tauri::http::Request<Vec<u8>>,
+    respond: F,
+    spawn: Spawner,
+) where
+    F: FnOnce(tauri::http::Response<Vec<u8>>) + Send + 'static,
+{
+    // Poisoning here would mean a previous responder panicked while holding the
+    // lock. Recovering the inner value is the whole point: a poisoned lock must
+    // not become an unanswered protocol request.
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(respond)));
+    let answer = |response: tauri::http::Response<Vec<u8>>| {
+        if let Some(f) = slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            f(response);
+        }
+    };
+
+    // Admission first. This is the entire point of the function.
+    let Some(permit) = try_acquire_permit() else {
+        answer(error_response(&busy_error()));
+        return;
+    };
+
+    let worker_slot = slot.clone();
+    let store = store.clone();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        spawn(Box::new(move || {
+            // The permit is MOVED into `serve_admitted`, so it is released when
+            // that call returns and is also released if its body unwinds.
+            let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                serve_admitted(&store, &req, permit)
+            }))
+            .unwrap_or_else(|_| internal_error_response());
+            if let Some(f) = worker_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+            {
+                f(response);
+            }
+        }))
+    }))
+    .unwrap_or_else(|_| Err(std::io::Error::other("media worker setup panicked")));
+
+    if let Err(e) = outcome {
+        // The worker never started, so its permit went with it and the slot is
+        // free again. Answer here rather than leaving the media element pending.
+        eprintln!("hefty-media: worker could not start: {e}");
+        answer(internal_error_response());
     }
 }
 
@@ -742,14 +869,9 @@ fn try_serve(
     store: &crate::store::Store,
     req: &tauri::http::Request<Vec<u8>>,
 ) -> Result<tauri::http::Response<Vec<u8>>, MediaHttpError> {
-    // Take a permit before doing anything. Over the cap the request is refused
-    // truthfully instead of piling work onto the event loop.
-    let _permit = try_acquire_permit().ok_or_else(|| MediaHttpError {
-        status: 503,
-        message: "Too many media requests are in flight. Retry in a moment.".into(),
-        content_range: None,
-    })?;
-
+    // Admission is NOT taken here: both callers (`serve_media` and
+    // `serve_admitted`) already hold a permit, and taking a second one would
+    // double-count and deadlock the bound against itself.
     // GET and HEAD only. No POST, no OPTIONS, no method override.
     let method = req.method();
     if method != tauri::http::Method::GET && method != tauri::http::Method::HEAD {

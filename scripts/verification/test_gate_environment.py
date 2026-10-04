@@ -19,7 +19,7 @@ class GateEnvironmentTests(unittest.TestCase):
         from run_gate import verification_phases
 
         commands = verification_phases()["backend"]
-        for target in ["backend_media_actions", "backend_media_protocol", "protocol_spike"]:
+        for target in ["backend_media_actions", "backend_media_protocol", "protocol_spike", "protocol_dispatch"]:
             self.assertTrue(any(target in command for command in commands), target)
         for case in ["occurrences_are_encrypted_survive_reopen_and_cascade", "reindex_replaces_occurrences_instead_of_duplicating_them"]:
             self.assertTrue(any("backend_media_e2e" in command and case in command and "--exact" in command for command in commands), case)
@@ -32,6 +32,7 @@ class GateEnvironmentTests(unittest.TestCase):
         self.assertTrue(any(
             "scripts/verification/ipc-probe/Cargo.toml" in command
             and "transport" in command and "media_transport" in command
+            and "corpus_transport" in command
             and "--test-threads=1" in command
             for command in commands
         ))

@@ -6,7 +6,7 @@
 //!
 //! - the production `#[tauri::command]` wrappers on
 //!   `hefty_search::commands::{search, image_search, update_settings,
-//!   get_preview, remove_folder, rename_file}`
+//!   get_preview, remove_folder, rename_file, get_state}`
 //! - `tauri::generate_handler!` command dispatch
 //! - the real argument-name resolution and `serde` deserialization of
 //!   `SearchQuery`, `ImageSearchQuery` and `SettingsPatch`
@@ -48,6 +48,7 @@ pub fn build_app(
             hefty_search::commands::get_preview,
             hefty_search::commands::remove_folder,
             hefty_search::commands::rename_file,
+            hefty_search::commands::get_state,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("build probe app with real commands");
@@ -78,9 +79,10 @@ pub fn scratch_root() -> std::path::PathBuf {
 
 /// Sends one real IPC message through the production dispatch path.
 ///
-/// The `body` here is byte-for-byte the object the frontend handed to
-/// `invoke`, so `Ok` means production deserialization accepted it and the real
-/// handler ran, and `Err` means it was rejected at the argument parser.
+/// The supplied body is passed unchanged. Captured-envelope tests use actual
+/// adapter output; seeded media/publication tests explicitly construct inputs.
+/// An error can arise from command lookup, binding, or the production handler,
+/// so callers must distinguish those outcomes rather than accepting any error.
 pub fn invoke(
     app: &tauri::App<tauri::test::MockRuntime>,
     cmd: &str,

@@ -277,7 +277,10 @@ fn status_never_claims_the_cache_was_verified() {
     let root = temp_root("status-no-verify-claim");
     let engine = hefty_inference::InferenceEngine::new(root.join("nothing-here"));
     let status = engine.status();
-    assert!(!status.ready, "no sessions are loaded, so ready must be false");
+    assert!(
+        !status.ready,
+        "no sessions are loaded, so ready must be false"
+    );
     for forbidden in ["verified on disk", "are verified", "sha256"] {
         assert!(
             !status.message.contains(forbidden),
@@ -302,8 +305,14 @@ fn many_readiness_polls_on_an_absent_root_stay_not_loaded() {
     let mut first: Option<String> = None;
     for poll in 0..100 {
         let status = engine.status();
-        assert!(!status.ready, "poll {poll} reported ready with no sessions loaded");
-        assert!(!status.downloading, "poll {poll} reported a download in flight");
+        assert!(
+            !status.ready,
+            "poll {poll} reported ready with no sessions loaded"
+        );
+        assert!(
+            !status.downloading,
+            "poll {poll} reported a download in flight"
+        );
         assert_eq!(status.progress, 0.0, "poll {poll} reported progress");
         match &first {
             None => first = Some(status.message.clone()),
@@ -330,27 +339,59 @@ fn many_readiness_polls_on_an_absent_root_stay_not_loaded() {
 ///
 /// `#[ignore]`d because it needs the downloaded cache, so the ordinary gate stays meaningful on a
 /// fresh checkout. Opting in without the cache **fails** rather than skipping.
+/// Confirms `root` actually holds every pinned file, using metadata only.
+///
+/// Returns the sum of the *on-disk* lengths of the pinned files. This is a test-input prerequisite,
+/// not a verification step: length and regular-file-ness prove the fixture is the multi-gigabyte
+/// real cache, and prove nothing about integrity. Content verification stays where it belongs, in
+/// `prepare_models` and `load`, and in the separate pinned-digest tests.
+///
+/// Kept in the test file rather than the crate because nothing in production needs it.
+fn required_models_present(root: &std::path::Path) -> Result<u64, String> {
+    let manifest = hefty_inference::Manifest::bundled().map_err(|e| e.message().to_string())?;
+    let mut total = 0u64;
+    for spec in [&manifest.visual, &manifest.text] {
+        for file in &spec.files {
+            let path = root.join(&spec.directory).join(&file.path);
+            let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", file.path))?;
+            assert!(meta.is_file(), "{} is not a regular file", file.path);
+            assert_eq!(
+                meta.len(),
+                file.bytes,
+                "{} is {} bytes on disk but the manifest pins {}",
+                file.path,
+                meta.len(),
+                file.bytes
+            );
+            total += meta.len();
+        }
+    }
+    Ok(total)
+}
+
 #[test]
 #[ignore = "requires the verified public model cache; opt in explicitly"]
 fn repeated_status_on_the_real_cache_stays_not_loaded_and_unverified() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models");
-    let manifest = hefty_inference::Manifest::bundled().expect("bundled manifest");
-    let spec_bytes: u64 = manifest
-        .visual
-        .files
-        .iter()
-        .chain(manifest.text.files.iter())
-        .map(|f| f.bytes)
-        .sum();
+    // The test INPUT must actually be the multi-gigabyte cache. Summing manifest fields proves
+    // nothing: a manifest describes a cache that may not exist, so that guard passed with the root
+    // absent. This checks file metadata instead, before any readiness call.
+    let on_disk = required_models_present(&root).expect(
+        "this test needs the real downloaded cache; run it with --ignored against a populated \
+         models/ directory",
+    );
     assert!(
-        spec_bytes > 5_000_000_000,
-        "this test is meant to run against the multi-gigabyte cache"
+        on_disk > 5_000_000_000,
+        "expected a multi-gigabyte cache on disk, found {on_disk} bytes of pinned files"
     );
 
-    let engine = hefty_inference::InferenceEngine::new(root);
+    let engine = hefty_inference::InferenceEngine::new(root.clone());
     for poll in 0..10 {
         let status = engine.status();
-        assert!(!status.ready, "poll {poll}: ready must stay false, nothing was loaded");
+        assert!(
+            !status.ready,
+            "poll {poll}: ready must stay false, nothing was loaded"
+        );
         assert!(
             status.message.contains("not loaded"),
             "poll {poll}: {}",
@@ -365,8 +406,36 @@ fn repeated_status_on_the_real_cache_stays_not_loaded_and_unverified() {
     }
     // Nothing in this test loaded a session, and nothing may have created or removed a file.
     assert!(
-        !std::path::Path::new(&root).join(".status-poll-artifact").exists(),
+        !std::path::Path::new(&root)
+            .join(".status-poll-artifact")
+            .exists(),
         "a status poll must not write into the cache root"
+    );
+}
+
+/// The prerequisite helper must reject a root with no pinned files.
+///
+/// Without this, the real-cache test above would report success even when the cache is absent,
+/// because a manifest describes a cache that need not exist. Here the helper is pointed at an
+/// explicitly empty project-local directory, so the failure path is executed rather than assumed.
+///
+/// Ordinary, not `#[ignore]`d: an empty directory needs no downloaded models, so this stays part of
+/// the default gate on a fresh checkout.
+#[test]
+fn the_cache_prerequisite_rejects_an_empty_root() {
+    let root = temp_root("cache-prerequisite-empty");
+    let error = required_models_present(&root).expect_err("an empty root must not satisfy it");
+    assert!(
+        !error.is_empty(),
+        "a failure must name the missing file so the reason is actionable"
+    );
+    // An existing but empty directory, and a path that does not exist at all, both fail.
+    let _ = std::fs::remove_dir_all(&root);
+    let absent = root.join("not-created");
+    let error = required_models_present(&absent).expect_err("an absent root must not satisfy it");
+    assert!(
+        !error.is_empty(),
+        "an absent root must report which file was missing"
     );
 }
 

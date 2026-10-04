@@ -32,11 +32,7 @@ struct SettingsFile {
 /// reader from observing a new revision while still searching the previous
 /// snapshot. The index is built by the caller BEFORE this is called, so no lock
 /// is held across the build and no database mutex is held here.
-fn publish_corpus(
-    index: &RwLock<SearchIndex>,
-    revision: &AtomicU64,
-    built: SearchIndex,
-) {
+fn publish_corpus(index: &RwLock<SearchIndex>, revision: &AtomicU64, built: SearchIndex) {
     let mut slot = index.write().expect("index write lock");
     *slot = built;
     revision.fetch_add(1, Ordering::SeqCst);
@@ -76,6 +72,10 @@ pub struct AppState {
     /// [`crate::model::AppState::corpus_revision`]: process-lifetime, bumped
     /// only when a real index is published.
     corpus_revision: Arc<AtomicU64>,
+    /// Sink for messages raised on background threads, drained into `errors` by
+    /// `app_state`. Separate from the public `errors` field so that field keeps
+    /// its existing type.
+    background_errors: Arc<Mutex<Vec<String>>>,
 }
 
 impl AppState {
@@ -83,6 +83,11 @@ impl AppState {
     /// can publish a finished corpus without a handle to the whole AppState.
     pub(crate) fn corpus_handles(&self) -> (Arc<RwLock<SearchIndex>>, Arc<AtomicU64>) {
         (self.index.clone(), self.corpus_revision.clone())
+    }
+
+    /// The shared error sink for background publication.
+    pub(crate) fn background_errors(&self) -> Arc<Mutex<Vec<String>>> {
+        self.background_errors.clone()
     }
 
     /// Open the store, rebuild the in-memory index, and recover any
@@ -102,7 +107,10 @@ impl AppState {
         let (occurrences, _occ_problems) = store.load_occurrences()?;
 
         let state = Self {
-            index: Arc::new(RwLock::new(SearchIndex::build_with_media(&records, &occurrences))),
+            index: Arc::new(RwLock::new(SearchIndex::build_with_media(
+                &records,
+                &occurrences,
+            ))),
             inference: Arc::new(InferenceBridge::new(model_root.clone())),
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
@@ -121,6 +129,7 @@ impl AppState {
             // is 1. A failed load returns Err before this point and therefore
             // never publishes.
             corpus_revision: Arc::new(AtomicU64::new(1)),
+            background_errors: Arc::new(Mutex::new(Vec::new())),
         };
 
         state.load_settings()?;
@@ -140,7 +149,10 @@ impl AppState {
         let (records, quarantine) = store.load_all()?;
         let (occurrences, _occ_problems) = store.load_occurrences()?;
         let state = Self {
-            index: Arc::new(RwLock::new(SearchIndex::build_with_media(&records, &occurrences))),
+            index: Arc::new(RwLock::new(SearchIndex::build_with_media(
+                &records,
+                &occurrences,
+            ))),
             inference: Arc::new(InferenceBridge::new(model_root.clone())),
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
@@ -159,6 +171,7 @@ impl AppState {
             // revision is 1. A failed load returns Err before this point and
             // therefore never publishes.
             corpus_revision: Arc::new(AtomicU64::new(1)),
+            background_errors: Arc::new(Mutex::new(Vec::new())),
         };
         state.load_settings()?;
         state.recover()?;
@@ -178,7 +191,11 @@ impl AppState {
         // reader from seeing a new revision while still searching the old
         // snapshot. The store lock is NOT held across the build: `load_all`
         // above already released it, so no database mutex is held here.
-        publish_corpus(&self.index, &self.corpus_revision, SearchIndex::build_with_media(&records, &occurrences));
+        publish_corpus(
+            &self.index,
+            &self.corpus_revision,
+            SearchIndex::build_with_media(&records, &occurrences),
+        );
         *self.quarantine.lock().expect("quarantine lock") = quarantine;
         // A corrupt occurrence is reported without taking the record down.
         if !occ_problems.is_empty() {
@@ -331,6 +348,15 @@ impl AppState {
 
         // A folder row that cannot be decrypted is corruption, not a fatal error: the
         // UI must still render so the user can act on the message.
+        // Surface anything a background publication raised.
+        let bg = std::mem::take(
+            &mut *self
+                .background_errors
+                .lock()
+                .expect("background errors lock"),
+        );
+        errors.extend(bg);
+
         let mut folder_errors = Vec::new();
         let folders = self.folder_summaries_reporting(&mut folder_errors)?;
         errors.extend(folder_errors);
