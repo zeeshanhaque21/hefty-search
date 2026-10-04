@@ -34,3 +34,5 @@ The earlier real OCR negative control demonstrated that the same invoice bytes r
 Space Bunny is now replacing that filename-dependent eligibility with bounded extraction for supported images under explicitly selected roots.
 The desired neutral-filename OCR regression must fail first and then use the actual Vision helper, not ground-truth text inserted into the index.
 This new slice is not yet reported as passing.
+WIP commit 80da005 also preserves two in-progress OCR coverage regressions added after the coordinator's 161/14/6 run.
+Those new tests are not included in the reported passing totals, and the entire WIP commit is not claimed to have passed the backend suite.

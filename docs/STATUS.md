@@ -43,6 +43,7 @@ The namespace correction handoff passed builder checks without accessing persona
 The coordinator then passed the representative indexing sample, 158 library tests, thirteen integration tests, six namespace tests, and fourteen production-wrapper transport tests.
 Exact commands, isolation paths, and the subsequent unverified Unicode hypothesis are recorded in docs/verification/018-coordinator-backend-checks.md.
 That hypothesis subsequently reproduced a real panic and passed a root-fix regression, with current evidence and the next OCR slice recorded in docs/verification/019-unicode-snippet-regression.md.
+WIP 80da005 includes the subsequent in-progress OCR tests; the historical coordinator 161/14/6 pass does not claim those new tests are green.
 
 ## Backend handoff
 
