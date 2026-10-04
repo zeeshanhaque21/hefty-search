@@ -612,6 +612,48 @@ export function App() {
               Settings
             </button>
           </div>
+          {/*
+            Count, semantic readiness, index and model status and the shortcut
+            hints live here rather than in a bar of their own. A second
+            collapsed strip below the Backpack button was still permanent
+            chrome: the reference resting state has no such bar.
+          */}
+          <div className="filter-detail">
+            {/*
+              Count, semantic readiness, index and model status and the shortcut
+              hints live here rather than in a bar of their own. A second
+              collapsed strip below the Backpack button was still permanent
+              chrome: the reference resting state has no such bar.
+
+              Nested one level further because at the configured native height
+              the row has to leave room for the results sheet. The controls
+              above it are never inside this.
+            */}
+            <details className="filter-meta">
+              <summary>Count, status and shortcuts</summary>
+              <div className="filter-detail-body">
+                {/*
+                  A count with nothing behind it is a lie: it only renders when a
+                  result set exists, so a refused scope shows the refusal alone.
+                */}
+                {groups.length > 0 ? (
+                  <p className="panel-count" aria-live="polite">
+                    {searching
+                      ? 'Searching…'
+                      : `${formatCount(response?.total ?? 0)} match${(response?.total ?? 0) === 1 ? '' : 'es'}`}
+                    {response && !response.semanticReady ? ' · lexical only' : ''}
+                  </p>
+                ) : null}
+                <p className="detail-status">
+                  Indexing {indexing?.status ?? 'unknown'} · models {models?.ready ? 'ready' : 'not ready'}
+                </p>
+                <span className="foot-right">
+                  <KeyboardIcon size={14} />
+                  <span>↑↓ move · ⌥←→ row · Enter open · ⌥Space preview · / commands</span>
+                </span>
+              </div>
+            </details>
+          </div>
         </details>
 
         {suggestionsOpen ? (
@@ -722,36 +764,6 @@ export function App() {
             </div>
           ) : null}
         </div>
-
-        {/*
-          Count, semantic readiness and the shortcut hints are real information,
-          so they stay in the DOM and in the accessibility tree. They are simply
-          not part of the resting chrome the reference shows.
-        */}
-        <details className="glass detail-disclosure">
-          <summary className="detail-summary">Details</summary>
-          <div className="detail-body">
-            {/*
-                A count with nothing behind it is a lie: it only renders when a
-                result set exists, so a refused scope shows the refusal alone.
-              */}
-            {groups.length > 0 ? (
-              <p className="panel-count" aria-live="polite">
-                {searching
-                  ? 'Searching…'
-                  : `${formatCount(response?.total ?? 0)} match${(response?.total ?? 0) === 1 ? '' : 'es'}`}
-                {response && !response.semanticReady ? ' · lexical only' : ''}
-              </p>
-            ) : null}
-            <p className="detail-status">
-              Indexing {indexing?.status ?? 'unknown'} · models {models?.ready ? 'ready' : 'not ready'}
-            </p>
-            <span className="foot-right">
-              <KeyboardIcon size={14} />
-              <span>↑↓ move · ⌥←→ row · Enter open · ⌥Space preview · / commands</span>
-            </span>
-          </div>
-        </details>
 
         {surface === 'settings' && settings ? (
           <SettingsPanel

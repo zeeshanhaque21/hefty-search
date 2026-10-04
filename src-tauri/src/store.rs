@@ -457,8 +457,10 @@ impl Store {
     ) -> Result<()> {
         let key = self.key.clone();
         let rid = record_id.to_string();
-        let rows: Vec<(f64, f64, OccurrenceSecret)> =
-            occurrences.iter().map(|(s, e, sec)| (*s, *e, sec.clone())).collect();
+        let rows: Vec<(f64, f64, OccurrenceSecret)> = occurrences
+            .iter()
+            .map(|(s, e, sec)| (*s, *e, sec.clone()))
+            .collect();
 
         self.with_conn(move |conn| {
             let tx = conn
@@ -525,7 +527,9 @@ impl Store {
                 let sealed: Sealed = match serde_json::from_str(&enc) {
                     Ok(s) => s,
                     Err(e) => {
-                        problems.push(format!("A timed clip in {rid} failed its integrity check: {e}."));
+                        problems.push(format!(
+                            "A timed clip in {rid} failed its integrity check: {e}."
+                        ));
                         continue;
                     }
                 };

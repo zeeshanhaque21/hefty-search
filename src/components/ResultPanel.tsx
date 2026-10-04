@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { SearchResponse, SearchResult } from '../lib/types';
+import type { FileKind, SearchResponse, SearchResult } from '../lib/types';
 import type { ResultGroup } from '../lib/results';
 import { KIND_LABELS } from '../lib/query';
 import { ResultCard, type RowAction } from './ResultCard';
@@ -26,6 +26,29 @@ interface ResultPanelProps {
   onChooseFolders(): void;
   registerCard(id: string, node: HTMLButtonElement | null): void;
   emptySlot?: React.ReactNode;
+}
+
+/**
+ * Heading for a result group, as the reference labels it.
+ *
+ * The reference crop's group header reads IMAGES where the app's kind filter
+ * says "Photos". Only the presentation label changes: the filter chip, the
+ * `type:photo` token, the KIND_SINGULAR badges and every error message keep
+ * their existing wording, because those are filter and error semantics rather
+ * than a heading.
+ *
+ * KIND_LABELS lives in lib/query.ts and is shared with the filter chips, so the
+ * split is made here instead of by editing a shared constant.
+ */
+const GROUP_HEADINGS: Record<FileKind, string> = {
+  photo: 'Images',
+  video: 'Videos',
+  audio: 'Audio',
+  document: 'Documents',
+};
+
+function groupHeading(kind: FileKind): string {
+  return GROUP_HEADINGS[kind] ?? KIND_LABELS[kind];
 }
 
 /**
@@ -93,7 +116,7 @@ function ResultStrip({
 
   return (
     <div className="strip">
-      <div className="group-row" role="listbox" aria-label={KIND_LABELS[group.kind]} ref={rowRef}>
+      <div className="group-row" role="listbox" aria-label={groupHeading(group.kind)} ref={rowRef}>
         {group.items.map((result) => (
           <ResultCard
             key={result.id}
@@ -114,7 +137,7 @@ function ResultStrip({
         <button
           type="button"
           className="strip-more"
-          aria-label={`Scroll ${KIND_LABELS[group.kind]} results right`}
+          aria-label={`Scroll ${groupHeading(group.kind)} results right`}
           onClick={advance}
         >
           <ChevronRightIcon size={16} />
@@ -206,8 +229,8 @@ export function ResultPanel({
         </p>
       ) : null}
       {groups.map((group) => (
-        <section className="group" key={group.kind} aria-label={KIND_LABELS[group.kind]}>
-          <h2 className="group-label">{KIND_LABELS[group.kind]}</h2>
+        <section className="group" key={group.kind} aria-label={groupHeading(group.kind)}>
+          <h2 className="group-label">{groupHeading(group.kind)}</h2>
           <ResultStrip
             group={group}
             selectedId={selectedId}

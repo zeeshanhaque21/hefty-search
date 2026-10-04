@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,17 @@ import { createFixtureBackend, DEFAULT_SETTINGS } from '../../src/lib/fixtureBac
 import { setBackendForTesting } from '../../src/lib/backendRuntime';
 import type { Backend } from '../../src/lib/backend';
 import type { AppState, PreviewPayload } from '../../src/lib/types';
+
+/**
+ * Lets a promise the test resolved by hand land inside act(), so React is not
+ * updated outside it. Without this the stale-response cases emit act warnings
+ * that look like product noise but are purely test hygiene.
+ */
+async function settle(ms = 320) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -422,8 +433,10 @@ describe('F1 folder scope reaches the backend', () => {
     expect(search.mock.calls.length).toBe(1);
 
     // The stale answer arrives afterwards and must not repopulate the panel.
-    pending.resolve({ query: 'bridge', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [] });
-    await new Promise((r) => setTimeout(r, 320));
+    await act(async () => {
+      pending.resolve({ query: 'bridge', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [] });
+    });
+    await settle();
 
     expect(search.mock.calls.length).toBe(1);
     expect(resultCardCount()).toBe(0);
@@ -450,8 +463,10 @@ describe('F1 folder scope reaches the backend', () => {
       expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
     });
 
-    pending.reject(new Error('stale lane failure'));
-    await new Promise((r) => setTimeout(r, 320));
+    await act(async () => {
+      pending.reject(new Error('stale lane failure'));
+    });
+    await settle();
 
     // The actionable scope message must survive the stale failure.
     expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);

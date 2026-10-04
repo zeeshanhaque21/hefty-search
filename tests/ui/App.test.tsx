@@ -46,7 +46,7 @@ describe('App with the fixture adapter', () => {
     await typeQuery(user, 'bridge');
     await waitForResults();
 
-    const images = screen.getByRole('listbox', { name: 'Photos' });
+    const images = screen.getByRole('listbox', { name: 'Images' });
     expect(within(images).getAllByRole('option').length).toBeGreaterThan(0);
     expect(screen.getByText(/^\d+ matches$/)).toBeInTheDocument();
   });
@@ -74,7 +74,7 @@ describe('App with the fixture adapter', () => {
 
     await waitFor(() => {
       expect(screen.queryByRole('listbox', { name: 'Documents' })).not.toBeInTheDocument();
-      expect(screen.getByRole('listbox', { name: 'Photos' })).toBeInTheDocument();
+      expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument();
     });
   });
 

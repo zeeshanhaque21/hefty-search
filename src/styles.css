@@ -226,6 +226,95 @@ button {
   align-items: stretch;
 }
 
+/*
+  Short-window fit.
+   *
+  * The configured native window is 720x460. The desktop rule above parks the
+  panel 190px down a 701px-tall frame to match the reference, which simply does
+  * not exist at 460px: 190px of top padding plus an open filter row pushed the
+  * results sheet to y 339 with its bottom at 581, and the Backpack button off
+  * screen entirely.
+  *
+  * Two changes, no geometry sacrificed:
+  - the stack is bounded by the viewport, and the results sheet is the only
+  * child allowed to shrink, with its body scrolling internally. The pill, the
+  * filter row and the Backpack row are all `flex: none`, so no control is ever
+  * compressed to nothing.
+  - the filter row's own metadata and shortcut hints fold into a nested
+  * disclosure, which is where they already lived one level down.
+  *
+  * The 681 / 52 / 104 / 8 desktop geometry is untouched; this only applies
+  * below 560px of height.
+  */
+@media (max-height: 560px) {
+  .app {
+    /*
+     * The synthetic-data banner is fixed to the top of the viewport. Reserve
+     * its height only when it is actually rendered, which is the fixture mode,
+     * so the pill never slides under an honest label in the browser and the
+     * native branch, which has no banner, keeps every pixel.
+     */
+    padding: 8px 16px 8px;
+    gap: 8px;
+  }
+
+  body.is-fixture .app {
+    padding-top: 58px;
+  }
+
+  .stack {
+    gap: 8px;
+    max-height: calc(100vh - 16px);
+  }
+
+  body.is-fixture .stack {
+    max-height: calc(100vh - 66px);
+  }
+
+  .pill,
+  .filter-sheet,
+  .scope-alerts,
+  .panel-tail,
+  .notice {
+    flex: none;
+  }
+
+  /*
+   * The sheet takes the leftover height. `.panel` has to become a flex column
+   * first: as a plain block its `.panel-main` child kept its natural 239px
+   * height and overflowed a 157px parent, which `.glass { overflow: hidden }`
+   * then clipped. That is the difference between a scrollable strip and a
+   * 20px sliver. `.has-preview` is left alone because it is a two column grid.
+   */
+  .panel:not(.has-preview) {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .panel-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  /* A full 104px thumbnail plus its label has to be reachable, not a sliver. */
+  .group-row {
+    padding-bottom: 6px;
+  }
+
+  .filter-detail {
+    padding-bottom: 10px;
+  }
+}
+
 /* The filter row and the notice are popovers over the results, not page flow. */
 /*
   The filter row and the scope alerts sit in flow between the pill and the
@@ -265,14 +354,18 @@ button {
 */
 .banner {
   position: fixed;
-  top: 12px;
+  top: 8px;
   left: 50%;
   transform: translateX(-50%);
+  /* Bounded and centred so a narrow window wraps it instead of letting it grow
+     down over the pill. Legibility is kept by never truncating the label. */
+  max-width: calc(100vw - 32px);
   z-index: 40;
   margin: 0;
-  padding: 7px 14px;
+  padding: 6px 12px;
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.3;
   border: 1px solid var(--edge);
   background: var(--glass-strong);
   backdrop-filter: var(--blur);
@@ -440,43 +533,55 @@ button {
   transition: transform var(--dur) var(--ease), color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 
-/* ---------- disclosure ---------- */
-
-.detail-disclosure {
+/*
+  Count, readiness and the shortcut hints sit at the bottom of the collapsed
+  filter row. They are inside that row rather than in a strip of their own,
+  because a collapsed bar below the Backpack button is still resting chrome the
+  reference does not have.
+*/
+.filter-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 14px;
   font-size: 11.5px;
   color: var(--ink-3);
 }
 
-.detail-summary {
+/*
+  One more level of nesting so the filter row stays short at the configured
+  native height. Collapsed by default: a `<details>` hides its content natively,
+  so nothing is compressed or clipped, and the summary keeps the region
+  keyboard reachable.
+*/
+.filter-meta > summary {
   cursor: pointer;
-  padding: 5px 12px;
   list-style: none;
-  border-radius: var(--radius-panel);
+  padding: 3px 0;
   color: var(--ink-3);
+  width: fit-content;
 }
 
-.detail-summary::-webkit-details-marker {
+.filter-meta > summary::-webkit-details-marker {
   display: none;
 }
 
-.detail-summary::before {
+.filter-meta > summary::before {
   content: '› ';
-  color: var(--ink-3);
 }
 
-.detail-disclosure[open] .detail-summary::before {
+.filter-meta[open] > summary::before {
   content: '⌄ ';
 }
 
-.detail-summary:hover {
+.filter-meta > summary:hover {
   color: var(--ink-2);
 }
 
-.detail-body {
+.filter-detail-body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 2px 12px 10px;
 }
 
 .detail-status {
@@ -484,7 +589,7 @@ button {
   font-size: 11px;
 }
 
-.detail-body .panel-count {
+.filter-detail .panel-count {
   margin: 0;
 }
 

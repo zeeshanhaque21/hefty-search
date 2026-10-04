@@ -52,12 +52,12 @@ test('panel searches, narrows, previews and dismisses', async ({ page }) => {
   await field.click();
   await field.fill('bridge');
 
-  const photos = page.getByRole('listbox', { name: 'Photos' });
+  const photos = page.getByRole('listbox', { name: 'Images' });
   await expect(photos).toBeVisible();
   await expect(photos.getByRole('option').first()).toBeVisible();
   // The count lives behind the Details disclosure, so open it rather than
   // dropping the assertion.
-  await page.getByText('Details', { exact: true }).click();
+  await openFilters(page);
   await expect(page.getByText(/^\d+ matches$/)).toBeVisible();
 
   await page.screenshot({ path: '.local/e2e-results.png' });
@@ -107,7 +107,7 @@ test('scope, escape layering and menu dismissal behave in the browser', async ({
   await openFilters(page);
   await page.getByLabel(/date scope/i).selectOption('1');
   await expect(field).toHaveValue('bridge after:7d');
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
 
   // An unresolvable folder is refused, not searched loosely: no result rows may
   // remain and the scope control must be flagged.
@@ -116,12 +116,12 @@ test('scope, escape layering and menu dismissal behave in the browser', async ({
   await field.fill('bridge in:NoSuchFolder');
   await expect(page.getByText(/no indexed folder matches/i)).toBeVisible();
   await expect(folder).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeHidden();
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeHidden();
   await expect(page.getByText(/^\d+ matches$/)).toBeHidden();
 
   // Recovering the scope searches again.
   await field.fill('bridge');
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
   await expect(folder).not.toHaveAttribute('aria-invalid', 'true');
 
   // Escape closes the suggestion list without eating the query.
@@ -135,7 +135,7 @@ test('scope, escape layering and menu dismissal behave in the browser', async ({
 
   // The row menu closes on an outside click.
   await field.fill('bridge');
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
   await page.getByRole('button', { name: /^Actions for / }).first().click();
   await expect(page.getByRole('menu')).toBeVisible();
   await page.mouse.click(20, 20);
@@ -183,11 +183,15 @@ test('captures the resting panel states for visual comparison', async ({ page })
   await expect(page.getByRole('button', { name: 'Indexing and folders' })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Add folders' })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeHidden();
-  await page.screenshot({ path: '.local/ui-visual-round2/01-resting.png' });
+  // No second collapsed bar under the Backpack button. The reference resting
+  // state ends at the floating button.
+  await expect(page.locator('.detail-disclosure')).toHaveCount(0);
+  await expect(page.locator('[data-panel-chrome] > *:last-child')).toHaveClass(/panel-tail/);
+  await page.screenshot({ path: '.local/ui-visual-round3/01-resting.png' });
 
   await field.fill('bridge');
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
-  await page.screenshot({ path: '.local/ui-visual-round2/02-results.png' });
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
+  await page.screenshot({ path: '.local/ui-visual-round3/02-results.png' });
 
   /*
    * Geometry measured in the browser and compared with what was measured in
@@ -198,7 +202,7 @@ test('captures the resting panel states for visual comparison', async ({ page })
    */
   const pill = (await page.getByRole('search').boundingBox())!;
   const sheet = (await page.locator('.panel').filter({ has: page.getByRole('listbox') }).boundingBox())!;
-  const thumb = (await page.getByRole('listbox', { name: 'Photos' }).locator('.thumb').first().boundingBox())!;
+  const thumb = (await page.getByRole('listbox', { name: 'Images' }).locator('.thumb').first().boundingBox())!;
   /*
    * The reference pill's dark edges land on y 215 and y 266, which is 51px
    * between them or 52px counting both edges. The app is 52px border-box, which
@@ -214,7 +218,7 @@ test('captures the resting panel states for visual comparison', async ({ page })
 
   // Filter row opened: the disclosure has to work, not just look collapsed.
   await openFilters(page);
-  await page.screenshot({ path: '.local/ui-visual-round2/03-filters-open.png' });
+  await page.screenshot({ path: '.local/ui-visual-round3/03-filters-open.png' });
   await page.getByRole('button', { name: 'Hide filters' }).click();
 
   /*
@@ -223,7 +227,7 @@ test('captures the resting panel states for visual comparison', async ({ page })
    * control are exercised rather than asserted away.
    */
   await field.fill('');
-  const photos = page.getByRole('listbox', { name: 'Photos' });
+  const photos = page.getByRole('listbox', { name: 'Images' });
   const thumbs = photos.locator('.thumb');
   // Clearing searches the whole fixture library again, which is also the proof
   // the debounced re-query actually landed before anything is measured.
@@ -240,23 +244,23 @@ test('captures the resting panel states for visual comparison', async ({ page })
   await page.setViewportSize({ width: 560, height: 900 });
   await expect(photos).toBeVisible();
   expect(await photos.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-  const advance = page.getByRole('button', { name: /scroll photos results right/i });
+  const advance = page.getByRole('button', { name: /scroll images results right/i });
   await expect(advance).toBeVisible();
   await advance.click();
   await expect.poll(() => photos.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-  await page.screenshot({ path: '.local/ui-visual-round2/06-strip-scrolled.png' });
+  await page.screenshot({ path: '.local/ui-visual-round3/06-strip-scrolled.png' });
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Empty result set, and the honest detail line behind its own disclosure.
   await field.fill('zzzqqqnothing');
   await expect(page.getByText('No Assets Found')).toBeVisible();
-  await page.screenshot({ path: '.local/ui-visual-round2/04-empty.png' });
+  await page.screenshot({ path: '.local/ui-visual-round3/04-empty.png' });
 
   // A refused scope: the alert has to be findable with the row collapsed.
   await field.fill('bridge in:NoSuchFolder');
   await expect(page.getByText(/no indexed folder matches/i)).toBeVisible();
   await expect(page.getByLabel(/folder scope/i)).toBeHidden();
-  await page.screenshot({ path: '.local/ui-visual-round2/05-scope-refusal.png' });
+  await page.screenshot({ path: '.local/ui-visual-round3/05-scope-refusal.png' });
 
   /*
    * The controls come back with the disclosure, and the refusal stays readable
@@ -266,7 +270,7 @@ test('captures the resting panel states for visual comparison', async ({ page })
   await expect(page.getByRole('button', { name: /indexing and folders/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /add folders/i })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
-  await page.screenshot({ path: '.local/ui-visual-round2/07-filters-open-with-refusal.png' });
+  await page.screenshot({ path: '.local/ui-visual-round3/07-filters-open-with-refusal.png' });
   await page.getByRole('button', { name: 'Hide filters' }).click();
 
   /*
@@ -290,7 +294,7 @@ test('captures the resting panel states for visual comparison', async ({ page })
    * this PNG has a transparent background and a checkerboard host when viewed.
    */
   await page.screenshot({
-    path: '.local/ui-visual-round2/08-native-mode-transparent.png',
+    path: '.local/ui-visual-round3/08-native-mode-transparent.png',
     omitBackground: true,
   });
 
@@ -305,7 +309,7 @@ test('renders the dark glass panel', async ({ page }) => {
   await field.click();
   await field.fill('harbour water');
 
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.screenshot({ path: '.local/e2e-dark.png' });
 });
@@ -327,7 +331,7 @@ test('shows the indexing sheet, settings and an honest empty state', async ({ pa
   await field.fill('');
   // Clearing the field brings the whole indexed library back, which is also the
   // proof that an empty query really searches instead of short circuiting.
-  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
 
   // Both surfaces live in the collapsed filter row, which closes on selection so
   // the sheet cannot land on the button that opened it.

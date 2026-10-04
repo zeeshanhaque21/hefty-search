@@ -396,6 +396,11 @@ pub struct PreviewPayload {
     /// Bounded data URL for the media preview.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_url: Option<String>,
+    /// Seek position in seconds for a timed media occurrence, absent for a
+    /// whole-file preview. Additive: existing consumers that ignore it are
+    /// unaffected, and the field is omitted rather than sent as null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
     /// Extra user-safe rows, including any per-file warning.

@@ -26,12 +26,12 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Coordinator round two: 172 tests + five E2E green; residual resting chrome repair active | Space Bunny UI / blocked Muse |
+| Frontend and desktop search UX | Round three: builder 174 tests + five E2E; coordinator native-size filter test fails; fit repair active | Space Bunny UI / blocked Muse |
 | Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
-| Timestamped media indexing/search | Actual audio/video backend integration active; player seek and packaging pending | Space Bunny backend |
+| Timestamped media indexing/search | Real timed audio/video retrieval reported; safe preview/action routing and latency diagnosis active | Space Bunny backend |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -55,6 +55,10 @@ Frontend CI passed exact commit 676910c402553468b0bb1ed85290ccfc0de60d99; later 
 Remote evidence, active ownership, and the explicit incomplete-app self-evaluation are in docs/verification/025-validation-checkpoint.md.
 Round-two UI corrections passed coordinator checks, but visual inspection found a residual Details bar and photo-header mismatch for another narrow repair.
 Executed commands, native viewport limitations, and the missing corpus-revision signal are recorded in docs/verification/026-coordinator-panel-checks.md.
+The round-three resting chrome repair passed builder checks, but a new coordinator browser test reproduces filter clipping at the actual native viewport.
+Its failing assertion, inspected screenshot, and assigned repair are recorded in docs/verification/027-native-viewport-reproduction.md.
+The backend media builder reports real timed retrieval and encrypted persistence, but preview/action routing, player seek, tool bundling, and measured desktop latency remain open.
+Its actual log boundaries and follow-up scope are recorded in docs/verification/028-timestamped-media-backend-handoff.md.
 
 ## Backend handoff
 

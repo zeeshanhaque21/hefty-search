@@ -80,7 +80,7 @@ describe('panel resting state matches the reference frames', () => {
   it('offers the strip advance control only when the row overflows', async () => {
     await showResults();
 
-    const photos = screen.getByRole('listbox', { name: 'Photos' });
+    const photos = screen.getByRole('listbox', { name: 'Images' });
     // jsdom reports zero overflow, so the chevron must not be offered at all.
     expect(photos.scrollWidth - photos.clientWidth).toBe(0);
     expect(screen.queryByRole('button', { name: /scroll photos results right/i })).not.toBeInTheDocument();
@@ -142,13 +142,12 @@ describe('panel resting state matches the reference frames', () => {
     expect(screen.queryByText(/⌥Space preview/)).not.toBeVisible();
     expect(screen.queryByText(/indexing .+ · models .+/i)).not.toBeVisible();
 
-    // Nothing is drawn after the floating Backpack button.
+    // The Backpack row is the last thing the panel renders: nothing is drawn below
+    // it at rest, which is what the "no extra bar" requirement actually means.
     const stack = document.querySelector('[data-panel-chrome]') as HTMLElement;
-    const fab = screen.getByRole('button', { name: 'Backpack' });
-    const after = Array.from(stack.children).filter(
-      (node) => node.compareDocumentPosition(fab) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    expect(after).toHaveLength(0);
+    const children = Array.from(stack.children);
+    expect(children[children.length - 1]?.className).toBe('panel-tail');
+    expect(stack.querySelectorAll(':scope > .glass')).toHaveLength(2);
   });
 
   it('keeps count and readiness reachable through the filter row', async () => {
@@ -172,7 +171,7 @@ describe('panel resting state matches the reference frames', () => {
   });
 
   it('names the photo result group IMAGES like the reference, filters aside', async () => {
-    await showResults();
+    const { user } = await showResults();
 
     // The reference crop's group header reads IMAGES. Only the result group
     // heading changes; the kind filter chip and the `type:photo` token keep
@@ -181,7 +180,6 @@ describe('panel resting state matches the reference frames', () => {
     expect(heading.textContent).toBe('Images');
     expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument();
 
-    const { user } = await type('bridge');
     await user.click(screen.getByRole('button', { name: 'Show filters' }));
     const chips = screen.getByRole('group', { name: /kind filter/i });
     expect(chips).toHaveTextContent('Photos');

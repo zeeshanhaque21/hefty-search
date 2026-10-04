@@ -113,7 +113,9 @@ impl SearchIndex {
         }
 
         for occ in occurrences {
-            let Some(owner) = live.get(occ.record_id.as_str()) else { continue };
+            let Some(owner) = live.get(occ.record_id.as_str()) else {
+                continue;
+            };
             let id = crate::store::Store::occurrence_id(&occ.record_id, occ.ordinal);
             rows.push((
                 id.clone(),

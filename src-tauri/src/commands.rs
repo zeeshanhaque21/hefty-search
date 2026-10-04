@@ -451,16 +451,76 @@ pub fn app_state_of(state: &Backend) -> Result<AppState> {
 /// A decrypted record plus any per-file extraction warning.
 type Record = StoredRecordLite;
 
+/// Resolve an opaque result id to the indexed record it may act on.
+///
+/// A media search result carries `{recordId}#{ordinal}`, so an exact record-id
+/// match alone made preview, open, reveal, copy-path and rename fail for every
+/// media hit. This is the single place that understands both shapes, so each
+/// action inherits the same validation instead of parsing the id itself.
+///
+/// Resolution is driven entirely by the encrypted store: the ordinal is looked
+/// up as a row that belongs to the named record, so an id can never steer the
+/// caller at a path the store did not put there. A malformed ordinal, an
+/// out-of-range one, or one whose row is unreadable is NotFound, never a
+/// fallthrough to some other record.
 fn load_record(state: &Backend, id: &str) -> Result<Record> {
     let (records, _) = state.store.load_all()?;
-    records.into_iter().find(|r| r.id == id).ok_or_else(|| {
+    let not_found = || {
         HeftyError::new(
             ErrorKind::NotFound,
             "That result is no longer in the index",
             "Rescan the folder to refresh results.",
         )
         .with_detail(format!("id={id}"))
-    })
+    };
+
+    if let Some(r) = records.iter().find(|r| r.id == id) {
+        return Ok(r.clone());
+    }
+
+    let Some((record_id, ordinal)) = split_occurrence_id(id) else { return Err(not_found()) };
+    // The occurrence must exist and must belong to the named record. This is the
+    // trusted owner relationship; nothing in the id selects a path.
+    if !store_owns_occurrence(state, &record_id, ordinal)? {
+        return Err(not_found());
+    }
+    // And the record itself must still be indexed, not quarantined or missing.
+    records.into_iter().find(|r| r.id == record_id).ok_or_else(not_found)
+}
+
+/// Split `{recordId}#{ordinal}` into its parts, rejecting anything malformed.
+///
+/// The ordinal must be a plain non-negative integer: no sign, no whitespace, no
+/// separators, so `r#-1`, `r#../..`, `r#` and `r#1#2` are all refused.
+fn split_occurrence_id(id: &str) -> Option<(String, u32)> {
+    let (record_id, ordinal) = id.rsplit_once('#')?;
+    if record_id.is_empty() || ordinal.is_empty() {
+        return None;
+    }
+    if !ordinal.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Reject an ordinal too large for u32 rather than wrapping it.
+    let ordinal: u32 = ordinal.parse().ok()?;
+    Some((record_id.to_string(), ordinal))
+}
+
+/// Whether the store holds a readable occurrence row for this exact pair.
+fn store_owns_occurrence(state: &Backend, record_id: &str, ordinal: u32) -> Result<bool> {
+    let (occurrences, _problems) = state.store.load_occurrences()?;
+    Ok(occurrences
+        .iter()
+        .any(|o| o.record_id == record_id && o.ordinal == ordinal))
+}
+
+/// The timestamp a result id addresses, when it addresses a timed occurrence.
+fn occurrence_start(state: &Backend, id: &str) -> Option<f64> {
+    let (record_id, ordinal) = split_occurrence_id(id)?;
+    let (occurrences, _) = state.store.load_occurrences().ok()?;
+    occurrences
+        .iter()
+        .find(|o| o.record_id == record_id && o.ordinal == ordinal)
+        .map(|o| o.start_seconds)
 }
 
 fn resolve(state: &Backend, record: &Record) -> Result<PathBuf> {

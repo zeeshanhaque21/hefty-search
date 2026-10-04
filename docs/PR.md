@@ -46,6 +46,8 @@ The frame-lifetime repair now passed [coordinator-run 79 unit tests, twelve real
 Timestamped backend media search is active; frontend seek, tool bundling, and independent Muse acceptance remain open.
 The completed [round-two UI corrections](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/026-coordinator-panel-checks.md) passed coordinator typecheck, lint, 172 unit tests, five browser E2E tests, and web build.
 Inspected captures still show two residual resting-state differences under repair; native-window layout, OS glass, and exact reference parity remain unverified.
+Those resting differences are now repaired in builder execution, but the [new coordinator native-size regression](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/027-native-viewport-reproduction.md) fails when filters push results beyond the 460-pixel window; layout repair is active.
+The media backend now reports [real timestamped audio and visual-frame retrieval](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/028-timestamped-media-backend-handoff.md), with safe preview/action routing, frontend seek, and latency diagnosis still open.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 

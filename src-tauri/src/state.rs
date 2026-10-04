@@ -73,7 +73,10 @@ impl AppState {
             scan: Mutex::new(None),
             model_root: model_root.clone(),
             store,
-            media: Arc::new(crate::media::MediaBridge::new(&model_root, &index_dir.join("scratch"))),
+            media: Arc::new(crate::media::MediaBridge::new(
+                &model_root,
+                &index_dir.join("scratch"),
+            )),
         };
 
         state.load_settings()?;
@@ -101,7 +104,10 @@ impl AppState {
             errors: Mutex::new(Vec::new()),
             settings_path: index_dir.join("settings.json"),
             scan: Mutex::new(None),
-            media: Arc::new(crate::media::MediaBridge::new(&model_root, &index_dir.join("scratch"))),
+            media: Arc::new(crate::media::MediaBridge::new(
+                &model_root,
+                &index_dir.join("scratch"),
+            )),
             model_root,
             store,
         };

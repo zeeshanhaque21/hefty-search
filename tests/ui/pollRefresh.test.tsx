@@ -137,7 +137,7 @@ describe('index poll liveness', () => {
     });
 
     expect(ctl.search.mock.calls.length).toBeGreaterThan(callsBefore);
-    await waitFor(() => expect(screen.getByRole('listbox', { name: 'Photos' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument());
   });
 
   it('re-searches once when the models become ready', async () => {
@@ -236,7 +236,7 @@ describe('index poll liveness', () => {
       ctl.finishIndexing();
       await vi.advanceTimersByTimeAsync(3000);
     });
-    await waitFor(() => expect(screen.getByRole('listbox', { name: 'Photos' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument());
 
     // The first, empty answer finally arrives. It must not wipe the newer set.
     await act(async () => {
@@ -246,6 +246,6 @@ describe('index poll liveness', () => {
       await vi.advanceTimersByTimeAsync(500);
     });
 
-    expect(screen.getByRole('listbox', { name: 'Photos' })).toBeInTheDocument();
+    expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument();
   });
 });

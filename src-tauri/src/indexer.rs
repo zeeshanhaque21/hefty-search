@@ -182,7 +182,9 @@ pub fn index_file(
     // text/document extractor. Everything external happens here, and no
     // database lock is held while it runs.
     if matches!(kind, MediaKind::Audio | MediaKind::Video) {
-        return index_media_file(store, inference, media, &canonical, kind, ext, name, &metadata, root, cancel);
+        return index_media_file(
+            store, inference, media, &canonical, kind, ext, name, &metadata, root, cancel,
+        );
     }
 
     let mut extracted: Extracted = extract::extract(&canonical, kind)?;
@@ -580,7 +582,16 @@ mod tests {
         };
 
         for f in collect_files(&lib).unwrap() {
-            index_file(&store, &inf, &media_for(), &f, &lib, &opts, &never_cancelled).unwrap();
+            index_file(
+                &store,
+                &inf,
+                &media_for(),
+                &f,
+                &lib,
+                &opts,
+                &never_cancelled,
+            )
+            .unwrap();
         }
         let (records, quarantine) = store.load_all().unwrap();
         assert!(quarantine.is_empty());

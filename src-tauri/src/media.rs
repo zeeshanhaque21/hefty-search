@@ -20,9 +20,7 @@
 use crate::error::{ErrorKind, HeftyError};
 use crate::inference_bridge::InferenceBridge;
 use crate::store::OccurrenceSecret;
-use hefty_media::{
-    CancellationToken, FrameFormat, MediaEngine, MediaEngineConfig, MediaError,
-};
+use hefty_media::{CancellationToken, FrameFormat, MediaEngine, MediaEngineConfig, MediaError};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -94,7 +92,11 @@ impl MediaBridge {
         // result removes them; no durable plaintext frame files.
         config.frame_output_dir = None;
 
-        Self { engine: Mutex::new(Some(MediaEngine::new(config))), config_error: None, scratch_root: scratch_root.to_path_buf() }
+        Self {
+            engine: Mutex::new(Some(MediaEngine::new(config))),
+            config_error: None,
+            scratch_root: scratch_root.to_path_buf(),
+        }
     }
 
     /// A bridge with no engine, for a build or platform where media cannot run.
@@ -133,7 +135,10 @@ impl MediaBridge {
             Err(e) => return Ok(partial_from_error(e)),
         };
 
-        let mut out = MediaIndexOutcome { duration_seconds: Some(audio.duration_seconds), ..Default::default() };
+        let mut out = MediaIndexOutcome {
+            duration_seconds: Some(audio.duration_seconds),
+            ..Default::default()
+        };
         let segments = audio.segments;
         for seg in segments {
             cancel_checked(cancel, &CancellationToken::new())?;
@@ -151,7 +156,12 @@ impl MediaBridge {
             out.occurrences.push((
                 seg.start_seconds,
                 seg.end_seconds,
-                OccurrenceSecret { text, text_vector, transcript: true, ..Default::default() },
+                OccurrenceSecret {
+                    text,
+                    text_vector,
+                    transcript: true,
+                    ..Default::default()
+                },
             ));
         }
         Ok(out)
@@ -173,7 +183,11 @@ impl MediaBridge {
         let extraction = {
             let guard = self.engine.lock().expect("media engine lock");
             let Some(engine) = guard.as_ref() else {
-                return Ok(warn_only(self.config_error.clone().unwrap_or_else(|| "Media extraction is unavailable.".into())));
+                return Ok(warn_only(
+                    self.config_error
+                        .clone()
+                        .unwrap_or_else(|| "Media extraction is unavailable.".into()),
+                ));
             };
             let token = CancellationToken::new();
             if cancel() {
@@ -209,7 +223,12 @@ impl MediaBridge {
                 out.occurrences.push((
                     seg.start_seconds,
                     seg.end_seconds,
-                    OccurrenceSecret { text, text_vector, transcript: true, ..Default::default() },
+                    OccurrenceSecret {
+                        text,
+                        text_vector,
+                        transcript: true,
+                        ..Default::default()
+                    },
                 ));
             }
         }
@@ -223,11 +242,21 @@ impl MediaBridge {
             }
             let bytes = std::fs::read(&frame.path).ok();
             // A real embedding or none at all: never a placeholder vector.
-            let visual = if ready { inference.embed_image(&frame.path).ok().flatten() } else { None };
+            let visual = if ready {
+                inference.embed_image(&frame.path).ok().flatten()
+            } else {
+                None
+            };
             out.occurrences.push((
                 frame.timestamp_seconds,
                 frame.timestamp_seconds,
-                OccurrenceSecret { text: String::new(), visual, thumbnail: bytes, transcript: false, ..Default::default() },
+                OccurrenceSecret {
+                    text: String::new(),
+                    visual,
+                    thumbnail: bytes,
+                    transcript: false,
+                    ..Default::default()
+                },
             ));
         }
         // `extraction` drops here, releasing the lease and removing the frame
@@ -244,7 +273,9 @@ impl MediaBridge {
         let Some(engine) = guard.as_ref() else {
             return Err(HeftyError::new(
                 ErrorKind::Unsupported,
-                self.config_error.clone().unwrap_or_else(|| "Media extraction is unavailable.".into()),
+                self.config_error
+                    .clone()
+                    .unwrap_or_else(|| "Media extraction is unavailable.".into()),
                 "Audio and video text search is not available in this build.",
             ));
         };
@@ -264,7 +295,11 @@ fn cancel_checked(cancel: &dyn Fn() -> bool, token: &CancellationToken) -> Resul
         ));
     }
     token.checkpoint().map_err(|_| {
-        HeftyError::new(ErrorKind::Paused, "Indexing was paused", "Resume indexing to continue.")
+        HeftyError::new(
+            ErrorKind::Paused,
+            "Indexing was paused",
+            "Resume indexing to continue.",
+        )
     })
 }
 
@@ -291,11 +326,15 @@ fn resolve_asr_model(model_root: &Path) -> PathBuf {
 fn partial_from_error(e: MediaError) -> MediaIndexOutcome {
     let remediation = match e.code() {
         "media/model_missing" => "Run the speech model download, then re-index this folder.",
-        "media/model_verification_failed" => "The speech model failed verification. Re-download it, then re-index.",
+        "media/model_verification_failed" => {
+            "The speech model failed verification. Re-download it, then re-index."
+        }
         "media/tool_not_found" => "Install ffmpeg and whisper.cpp, then re-index this folder.",
         "media/timed_out" => "This file took too long to process. Try a shorter clip.",
         "media/cancelled" => "Indexing was paused before this file finished.",
-        "media/limit_exceeded" => "This file exceeds a media size or duration bound and was indexed by metadata only.",
+        "media/limit_exceeded" => {
+            "This file exceeds a media size or duration bound and was indexed by metadata only."
+        }
         _ => "This file could not be transcribed. Re-index the folder to retry.",
     };
     MediaIndexOutcome {
@@ -323,22 +362,44 @@ mod tests {
         let root = Path::new("/tmp/does-not-matter");
         // Only assert the override path, which needs no filesystem.
         std::env::set_var("HEFTY_ASR_MODEL", "/tmp/explicit-model.bin");
-        assert_eq!(resolve_asr_model(root), PathBuf::from("/tmp/explicit-model.bin"));
+        assert_eq!(
+            resolve_asr_model(root),
+            PathBuf::from("/tmp/explicit-model.bin")
+        );
         std::env::remove_var("HEFTY_ASR_MODEL");
     }
 
     #[test]
     fn every_media_failure_maps_to_a_stable_code_and_remediation() {
         let cases = [
-            (MediaError::ModelMissing { name: "m.bin".into() }, "media/model_missing"),
-            (MediaError::ToolNotFound { program: "ffmpeg".into() }, "media/tool_not_found"),
+            (
+                MediaError::ModelMissing {
+                    name: "m.bin".into(),
+                },
+                "media/model_missing",
+            ),
+            (
+                MediaError::ToolNotFound {
+                    program: "ffmpeg".into(),
+                },
+                "media/tool_not_found",
+            ),
             (MediaError::Cancelled, "media/cancelled"),
-            (MediaError::TimedOut { program: "ffmpeg".into(), budget_ms: 1 }, "media/timed_out"),
+            (
+                MediaError::TimedOut {
+                    program: "ffmpeg".into(),
+                    budget_ms: 1,
+                },
+                "media/timed_out",
+            ),
         ];
         for (err, code) in cases {
             let out = partial_from_error(err);
             assert_eq!(out.warning_code.as_deref(), Some(code));
-            assert!(out.occurrences.is_empty(), "a failed extraction must not invent occurrences");
+            assert!(
+                out.occurrences.is_empty(),
+                "a failed extraction must not invent occurrences"
+            );
             let w = out.warning.expect("a warning with remediation");
             assert!(!w.is_empty());
         }
