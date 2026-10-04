@@ -12,6 +12,7 @@ See docs/verification/058-merged-baseline-and-continuation.md for exact evidence
 Exact continuation fb64017 frontend/helper CI passed in run 37222307084, including Native script logic tests on Ubuntu.
 The fresh-context Space Bunny baseline critic passed ce25a12 and identified six initially soft-skipped model tests; the coordinator then ran all seven actual real_models cases with selected cache and no skips.
 Persistent Backpack implementation is active separately in issue #10 and draft PR #11, while watcher privacy/restart repairs continue on PR #1.
+The latest native preflight reports IOConsoleLocked=No; isolated native inspection of the previously built artifact is active, without an acceptance claim.
 The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
 The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
 Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.
@@ -192,7 +193,8 @@ The new corpus generation observes successful publications but does not detect d
 The next watcher slice must use explicitly selected project-local fixtures, exercise real disk mutations through publication/search, and preserve selected-root revocation, symlink guards, and bounded scheduling.
 Browser fixture state is not an acceptance substitute for those native features.
 
-Native webview media delivery, OS rendering/vibrancy, isolated keychain round trip, network-denied inference, and signed distribution remain unverified.
+Native webview media delivery, OS rendering/vibrancy, isolated keychain round trip, whole-app offline behavior, and signed distribution remain unverified.
+Core cached inference has separate coordinator-executed OS-network-denied proof, not a whole-app offline verdict.
 Windows runtime is deferred by the user while default build portability remains required.
 Required independent Muse reviews remain blocked; none of these open gates is waived by coordinator reruns or unsigned artifact structure.
 

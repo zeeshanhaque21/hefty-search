@@ -42,3 +42,24 @@ The user then explicitly requested Space Bunny subagents.
 Builders and fresh-context critics now use opencode/space-bunny-free, overriding the earlier Muse model requirement.
 Same-model fresh-context review must not be described as cross-model acceptance.
 No whole-app gate has been accepted by changing the reviewer model.
+
+## Incremental delivery self-check
+
+| Axis | Score | Evidence / next improvement |
+| --- | --- | --- |
+| Accuracy | 4 | Exact merge SHA and CI verified; initial soft-skip count corrected, then actual model tests executed. |
+| Completeness | 3 | Requested baseline is merged, but watcher privacy, persistent Backpack, native GUI and full-app scope remain active. |
+| Clarity | 4 | Current status separates merged baseline and follow-up PRs; historical reports still require their dated boundaries. |
+| Actionability | 4 | Main contains delivered code; issues #10 and PRs #1/#11 identify bounded continuation work. |
+| Conciseness | 4 | User updates stay short; detailed evidence is kept in versioned files. |
+
+Overall: 3.8/5 for this delivery checkpoint, not the unfinished application's quality.
+Priority improvement: close one complete real representative in each active slice, obtain fresh-context criticism, and land accepted slices incrementally.
+The user should agree that baseline delivery is now resolved, while full implementation is still incomplete.
+
+## Native preflight and aftercare
+
+The latest ioreg preflight reports IOConsoleLocked=No, with no CGSSessionScreenIsLocked token found.
+This is a changed environment preflight, not a native GUI pass.
+An isolated native test-only lane owns .local/native-live/ and docs/verification/061-native-live-inspection.md, using the previously built artifact rather than current in-progress source.
+Logged-in ego-browser aftercare verified PR #1's three images loaded at 1440x900, 720x460 and 1440x900, and PR #11's scoped body appeared without image links.
