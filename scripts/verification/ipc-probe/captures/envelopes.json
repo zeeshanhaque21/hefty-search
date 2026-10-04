@@ -1,0 +1,57 @@
+{
+  "_generatedBy": "tests/ui/tauriBackend.test.ts (HEFTY_IPC_CAPTURE)",
+  "_note": "Emitted by the real src/lib/tauriBackend.ts adapter. Do not hand-edit.",
+  "search": {
+    "command": "search",
+    "args": {
+      "query": {
+        "query": "quarterly report",
+        "kind": "document",
+        "sort": "newest",
+        "folderId": "folder-under-test",
+        "dateFrom": "2026-01-01T00:00:00Z",
+        "dateTo": "2026-02-01T00:00:00Z",
+        "limit": 25,
+        "offset": 5
+      }
+    }
+  },
+  "imageSearch": {
+    "command": "image_search",
+    "args": {
+      "request": {
+        "imagePath": "/tmp/does-not-exist.png",
+        "screenCapture": false,
+        "query": "blue sky",
+        "limit": 10
+      }
+    }
+  },
+  "getPreview": {
+    "command": "get_preview",
+    "args": {
+      "resultId": "result-under-test"
+    }
+  },
+  "removeFolder": {
+    "command": "remove_folder",
+    "args": {
+      "folderId": "folder-under-test"
+    }
+  },
+  "renameFile": {
+    "command": "rename_file",
+    "args": {
+      "resultId": "result-under-test",
+      "newName": "renamed.txt"
+    }
+  },
+  "updateSettingsPartial": {
+    "command": "update_settings",
+    "args": {
+      "settings": {
+        "theme": "dark"
+      }
+    }
+  }
+}

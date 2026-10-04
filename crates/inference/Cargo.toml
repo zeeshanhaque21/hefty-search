@@ -1,0 +1,28 @@
+[package]
+name = "hefty-inference"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Portable local visual and text inference for Hefty Search"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "hefty_inference"
+path = "src/lib.rs"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff", "rayon"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-native", "copy-dylibs", "api-22"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "http2", "charset"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.145"
+sha2 = "0.10.9"
+thiserror = "2.0.21"
+tokenizers = { version = "0.22.2", default-features = false, features = ["onig", "esaxx_fast"] }
+
+[dev-dependencies]
+tempfile = "3.24.0"
+
+[profile.release]
+opt-level = 3

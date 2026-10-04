@@ -1,0 +1,1903 @@
+/*
+ * One stylesheet, one token block. The reference is a frosted floating panel
+ * over an arbitrary desktop, so every surface is translucent with a hairline
+ * border and a layered shadow instead of a solid colour.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /*
+  Geometry measured from the reference frames rather than guessed. In
+  docs/references/frontend/frames/f02.png the pill spans x 81..758 and
+  y 215..266, so 677x51 with a full radius; the sheet below it starts at y 277
+  and its first thumbnail is 104px square on an 8px gutter (x 92, 196, 308...).
+  crop-panel.png is the same frame at 2x and agrees.
+*/
+  /* Reference pill is y 215..266 inclusive, so 52px border-box. */
+  --pill-h: 52px;
+  --radius-pill: 26px;
+  --radius-panel: 18px;
+  --radius-card: 10px;
+  --card-w: 104px;
+  --card-gap: 8px;
+  /* Derived from the reference sheet width, not the contact-sheet coordinates. */
+  --panel-w: 681px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur: 160ms;
+
+  --ink: #f4f7fb;
+  --ink-2: rgba(244, 247, 251, 0.72);
+  --ink-3: rgba(244, 247, 251, 0.48);
+  --accent: #7cc4ff;
+  --danger: #ff8f8f;
+
+  --glass: rgba(22, 27, 35, 0.58);
+  --glass-strong: rgba(18, 22, 29, 0.74);
+  --glass-soft: rgba(30, 36, 46, 0.44);
+  --edge: rgba(255, 255, 255, 0.14);
+  --edge-strong: rgba(255, 255, 255, 0.26);
+  --fill: rgba(255, 255, 255, 0.08);
+  --fill-hover: rgba(255, 255, 255, 0.15);
+
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.42), 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --blur: saturate(180%) blur(28px);
+
+  /*
+   * Opaque backing for a floating overlay that carries small text. The glass
+   * tokens are deliberately translucent so the desktop shows through; that is
+   * wrong for 11px status text sitting over a thumbnail, where it read as mud.
+   */
+  --overlay-bg: #1b2029;
+}
+
+/*
+  Light theme still has to read as a translucent pane over an arbitrary desktop,
+  not as opaque white card stock. The reference frames are all a cool blue
+  desktop, so the light tokens stay blue-tinted and low-alpha rather than
+  near-white.
+*/
+html[data-theme='light'] {
+  color-scheme: light;
+
+  --ink: #0e1722;
+  --ink-2: rgba(14, 23, 34, 0.74);
+  --ink-3: rgba(14, 23, 34, 0.54);
+  --accent: #1f6feb;
+  --danger: #b3261e;
+
+  /*
+   * Reference measurement: pill interior [72,138,187] against a wallpaper of
+   * [61,136,189], so the glass barely shifts the hue behind it. A heavy fill
+   * reads as opaque card stock instead, hence the low alpha.
+   */
+  --glass: rgba(236, 244, 252, 0.16);
+  --glass-strong: rgba(240, 246, 252, 0.28);
+  --glass-soft: rgba(226, 236, 247, 0.1);
+  --edge: rgba(255, 255, 255, 0.5);
+  --edge-strong: rgba(255, 255, 255, 0.72);
+  --fill: rgba(14, 30, 50, 0.08);
+  --fill-hover: rgba(14, 30, 50, 0.16);
+
+  --shadow: 0 20px 52px rgba(10, 30, 56, 0.3), 0 2px 10px rgba(10, 30, 56, 0.16);
+  --shadow-soft: 0 8px 22px rgba(10, 30, 56, 0.2);
+
+  /*
+   * Reference glass is a whisper over the desktop: pill interior [72,138,187]
+   * against a wallpaper of [61,136,189], barely shifted. Saturating the
+   * backdrop pushed the panel to [47,162,243], a blue wash rather than glass, so
+   * the light theme barely saturates and relies on blur for the frosted read.
+   */
+  --blur: saturate(105%) blur(26px);
+
+  --overlay-bg: #eef4fb;
+}
+
+html[data-motion='reduced'] * {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/*
+ * `html` paints the canvas the whole document sits on, so it has to be
+ * transparent for the same reason `body` does. Leaving it at the UA default
+ * white meant the native branch showed a white panel over the desktop even
+ * after `body` was fixed, which the Chromium capture in
+ * .local/ui-visual-round2/08-native-mode-transparent.png caught.
+ */
+html {
+  background: transparent;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  /*
+   * Transparent by default, and it has to stay that way.
+   *
+   * The Tauri window is transparent, but `body` paints inside the webview, so an
+   * opaque `body` background covers the transparent OS window and the desktop
+   * never shows through. An earlier revision of this file set a flat wash here
+   * on the assumption that a transparent window meant the element was never
+   * seen; that was wrong, and it painted the whole native panel.
+   *
+   * The review wash is therefore opt-in, applied only when the app is running
+   * against the fixture adapter (see `.is-fixture` in App.tsx). The native
+   * branch keeps `transparent`, including on a boot error.
+   */
+  background: transparent;
+}
+
+/*
+ * Browser review harness only, and only on the fixture adapter: a flat wash at
+ * the hue sampled from the reference wallpaper ([61,136,189] in
+ * frames/f02.png) so a capture can be compared for tint and translucency rather
+ * than for pixel identity. It is an opaque stand-in for a desktop this build
+ * cannot see through to, and it is never applied in the native runtime.
+ */
+body.is-fixture {
+  background: #3d88bd;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- shell ---------- */
+
+.app {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /*
+   * The reference frames put the panel's top edge about 215px down a 701px
+   * window. That is a fixed offset, not a viewport fraction, so a taller or
+   * shorter window does not slide the panel around.
+   */
+  padding: 190px 20px 32px;
+  gap: 10px;
+}
+
+.app.is-hidden {
+  align-items: flex-start;
+  padding-top: 18vh;
+}
+
+.reopen {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--edge);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+}
+
+.reopen-hint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.stack {
+  position: relative;
+  width: min(var(--panel-w), calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+
+/*
+  Short-window fit.
+   *
+  * The configured native window is 720x460. The desktop rule above parks the
+  panel 190px down a 701px-tall frame to match the reference, which simply does
+  * not exist at 460px: 190px of top padding plus an open filter row pushed the
+  * results sheet to y 339 with its bottom at 581, and the Backpack button off
+  * screen entirely.
+  *
+  * Two changes, no geometry sacrificed:
+  - the stack is bounded by the viewport, and the results sheet is the only
+  * child allowed to shrink, with its body scrolling internally. The pill, the
+  * filter row and the Backpack row are all `flex: none`, so no control is ever
+  * compressed to nothing.
+  - the filter row's own metadata and shortcut hints fold into a nested
+  * disclosure, which is where they already lived one level down.
+  *
+  * The 681 / 52 / 104 / 8 desktop geometry is untouched; this only applies
+  * below 560px of height.
+  */
+
+/* The filter row and the notice are popovers over the results, not page flow. */
+/*
+  The filter row and the scope alerts sit in flow between the pill and the
+  results, not as an overlay. An overlay read more like a popover but covered the
+  result rows, so a row menu could not be reached while the filters were open.
+  Pushing the sheet down keeps every control clickable.
+*/
+.scope-alerts {
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/*
+  Collapsed by default. The controls stay mounted inside a native disclosure, so
+  they remain reachable by keyboard and assistive tech; only the resting
+  appearance matches the reference, which shows no scope chrome. The glass skin
+  is applied only while open, otherwise a closed disclosure still paints an
+  empty bar under the pill.
+*/
+.filter-sheet {
+  padding-bottom: 12px;
+}
+
+.filter-sheet:not([open]) {
+  display: none;
+}
+
+.scope-alerts .scopes-error {
+  margin: 0;
+}
+
+/*
+  Fixed to the top of the viewport, outside the measured panel, so the honest
+  synthetic-data label never shifts the panel's own geometry in a review capture.
+*/
+.banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  /* Bounded and centred so a narrow window wraps it instead of letting it grow
+     down over the pill. Legibility is kept by never truncating the label. */
+  max-width: calc(100vw - 32px);
+  z-index: 40;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.3;
+  border: 1px solid var(--edge);
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  text-align: center;
+}
+
+.banner-error {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--danger);
+}
+
+.banner-fixture {
+  color: var(--ink-2);
+}
+
+/* ---------- pill ---------- */
+
+.pill {
+  width: 100%;
+  height: var(--pill-h);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* Reference: the magnifier sits about 24px in from the pill's left edge. */
+  padding: 0 10px 0 22px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--edge);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.pill:focus-within {
+  border-color: var(--edge-strong);
+  box-shadow: var(--shadow), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.pill-lead {
+  color: var(--ink-2);
+  flex: none;
+}
+
+.pill-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pill-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  padding: 0;
+}
+
+.pill-input::placeholder {
+  color: var(--ink-3);
+}
+
+.pill-hint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pill-hint-key {
+  color: var(--ink-2);
+}
+
+.pill-busy {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.6px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-top-color: var(--ink-2);
+  animation: spin 640ms linear infinite;
+}
+
+.pill-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.pill-button,
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.pill-button:hover,
+.icon-button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* The Backpack sits outside and below the sheet's right edge, as in the
+   reference frame, and is smaller than the pill. */
+.panel-tail {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.tail-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-right: auto;
+}
+
+/*
+  The filter row's own action row. Only rendered while the disclosure is open,
+  so the reference resting state carries no permanent controls.
+*/
+.filter-tools {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 16px 14px;
+}
+
+.panel-tail .panel-foot-panel {
+  flex-basis: 100%;
+  padding: 8px;
+}
+
+.fab {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--edge);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--dur) var(--ease), color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+/*
+  Count, readiness and the shortcut hints sit at the bottom of the collapsed
+  filter row. They are inside that row rather than in a strip of their own,
+  because a collapsed bar below the Backpack button is still resting chrome the
+  reference does not have.
+*/
+.filter-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 14px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/*
+  One more level of nesting so the filter row stays short at the configured
+  native height. Collapsed by default: a `<details>` hides its content natively,
+  so nothing is compressed or clipped, and the summary keeps the region
+  keyboard reachable.
+*/
+.filter-meta > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 3px 0;
+  color: var(--ink-3);
+  width: fit-content;
+}
+
+.filter-meta > summary::-webkit-details-marker {
+  display: none;
+}
+
+.filter-meta > summary::before {
+  content: '› ';
+}
+
+.filter-meta[open] > summary::before {
+  content: '⌄ ';
+}
+
+.filter-meta > summary:hover {
+  color: var(--ink-2);
+}
+
+.filter-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detail-status {
+  margin: 0;
+  font-size: 11px;
+}
+
+.filter-detail .panel-count {
+  margin: 0;
+}
+
+.fab:hover {
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.fab[aria-pressed='true'] {
+  background: var(--glass-strong);
+  color: var(--ink);
+}
+
+/* ---------- glass panel ---------- */
+
+.glass {
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--edge);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.panel.has-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.panel-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.panel-body {
+  padding: 14px 16px 16px;
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+
+
+.panel-count {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+
+.panel-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.preview-note {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+.panel-warnings {
+  margin: 12px 0 0;
+  padding-left: 16px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* ---------- scopes ---------- */
+
+.scopes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  border: 1px solid var(--edge);
+  background: transparent;
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.chip:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.chip.is-on {
+  background: var(--ink);
+  color: var(--glass-strong);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.scopes-right {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.select-label {
+  white-space: nowrap;
+}
+
+.select select {
+  appearance: none;
+  border: 1px solid var(--edge);
+  background: var(--glass-soft);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 4px 22px 4px 9px;
+  font-size: 12px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 12px) 55%, calc(100% - 8px) 55%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  max-width: 190px;
+}
+
+.scopes-error {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+.active-chips {
+  display: flex;
+  gap: 6px;
+  padding: 0 16px 10px;
+  flex-wrap: wrap;
+}
+
+.active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--edge);
+  background: var(--fill);
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.active-chip:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.active-chip-key {
+  color: var(--ink-3);
+}
+
+/* ---------- groups and cards ---------- */
+
+.group + .group {
+  margin-top: 14px;
+}
+
+/* Reference: a small uppercase kind label above the strip. */
+.group-label {
+  margin: 0 0 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.strip {
+  position: relative;
+}
+
+.group-row {
+  display: flex;
+  gap: var(--card-gap);
+  overflow-x: auto;
+  /* Reference row: a straight strip, no visible scrollbar chrome. */
+  scrollbar-width: none;
+  padding: 2px 2px 4px;
+}
+
+.group-row::-webkit-scrollbar {
+  display: none;
+}
+
+/* Only rendered while the strip actually overflows, so it is a real control. */
+.strip-more {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: 30px;
+  height: var(--card-w);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+  background: linear-gradient(90deg, transparent, rgba(10, 16, 26, 0.5) 45%);
+  color: var(--ink);
+  padding: 0;
+}
+
+.strip-more:hover {
+  background: linear-gradient(90deg, transparent, rgba(10, 16, 26, 0.72) 45%);
+}
+
+.card-wrap {
+  position: relative;
+  flex: none;
+  width: var(--card-w);
+}
+
+.card {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: block;
+  text-align: center;
+  border-radius: var(--radius-card);
+}
+
+.card-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--fill);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-soft);
+}
+
+.thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.thumb-img.is-loaded {
+  opacity: 1;
+}
+
+.thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+}
+
+.card-badge {
+  position: absolute;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.card-badge-time {
+  left: 6px;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.card-badge-kind {
+  right: 6px;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.card-wrap:hover .card-badge-kind,
+.card-wrap.is-selected .card-badge-kind {
+  opacity: 1;
+}
+
+/* Reference: a small bold file name centred under each thumbnail. */
+.card-label {
+  display: block;
+  margin-top: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-rename {
+  margin-top: 5px;
+  width: 100%;
+  font-size: 11.5px;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--glass-strong);
+  color: var(--ink);
+  padding: 2px 4px;
+}
+
+.card-wrap.is-selected .thumb {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-soft), 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.card-wrap.is-selected .card-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.card-menu-wrap {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.card-menu-button {
+  opacity: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.card-wrap:hover .card-menu-button,
+.card-menu-button[aria-expanded='true'],
+.card-menu-button:focus-visible {
+  opacity: 1;
+}
+
+.menu {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  min-width: 168px;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  z-index: 20;
+}
+
+.menu button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.menu button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.menu .is-danger,
+.link-button.is-danger {
+  color: var(--danger);
+}
+
+/* ---------- states ---------- */
+
+.state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 34px 16px;
+  text-align: center;
+  color: var(--ink-3);
+}
+
+.state-title {
+  margin: 4px 0 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.state-sub {
+  margin: 0;
+  font-size: 12.5px;
+  max-width: 44ch;
+}
+
+.state-action {
+  margin-top: 10px;
+  border: 1px solid var(--edge-strong);
+  background: var(--fill);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 13px;
+}
+
+.state-action:hover {
+  background: var(--fill-hover);
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  border-top-color: var(--ink-2);
+  animation: spin 700ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- suggestions ---------- */
+
+.suggestions {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.suggestions-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.suggestion {
+  border: 1px solid var(--edge);
+  background: var(--fill);
+  color: var(--ink-2);
+  border-radius: 9px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.suggestion.is-active {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.suggestion-detail {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+/* ---------- footer, backpack ---------- */
+
+.foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.backpack {
+  border: 1px dashed var(--edge);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--glass-soft);
+}
+
+.backpack.is-dragging {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.backpack-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.backpack-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.backpack-count {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.backpack-kinds {
+  color: var(--ink-3);
+}
+
+.backpack-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.backpack-empty {
+  margin: 8px 0 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.backpack-items {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.backpack-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.backpack-item .thumb {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+
+.backpack-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+.backpack-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.link-button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.link-button:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+/* ---------- preview ---------- */
+
+.preview {
+  border-left: 1px solid var(--edge);
+  background: var(--glass-soft);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.preview-title {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-position {
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.preview-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.preview-image,
+.preview-video {
+  width: 100%;
+  border-radius: 12px;
+  display: block;
+  border: 1px solid var(--edge);
+}
+
+/*
+  A video is bounded by the window, not by its own pixel size. `object-fit:
+  contain` letterboxes instead of cropping, and the 45vh cap does nothing in the
+  900px-tall reference window where the 300px preview column already limits it.
+*/
+.preview-video {
+  max-height: 45vh;
+  object-fit: contain;
+  background: #000;
+}
+
+.preview-audio {
+  width: 100%;
+}
+
+/*
+  Media player chrome. The caption states the position that was seeked to, and
+  the two notes state a refusal or a failure in words, so neither state can be
+  mistaken for a working preview.
+*/
+.media-player {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.media-caption {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.media-note.is-error {
+  color: var(--danger);
+}
+
+.preview-thumb-wrap .thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+}
+
+.preview-text {
+  margin-top: 12px;
+}
+
+.preview-text-label {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.preview-text pre {
+  margin: 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--fill);
+  border: 1px solid var(--edge);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.meta {
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.meta-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.meta-row dt {
+  color: var(--ink-3);
+}
+
+.meta-row dd {
+  margin: 0;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--edge);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+/* ---------- sheets ---------- */
+
+.sheet {
+  /* A popover over the results rather than a page below the fold: the panel is
+     short, so pushing the sheet down would hide it entirely. */
+  position: absolute;
+  top: calc(var(--pill-h) + 20px);
+  right: 0;
+  z-index: 20;
+  width: min(460px, 100%);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--edge);
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sheet-body {
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.sheet-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet-section h3 {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.stat-value {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label,
+.muted {
+  font-size: 11px;
+  color: var(--ink-3);
+  margin: 0;
+}
+
+.current-file {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  overflow: hidden;
+  border: 1px solid var(--edge);
+}
+
+.progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur) var(--ease);
+}
+
+.button-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--edge);
+  background: var(--fill);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-size: 12.5px;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ok {
+  color: var(--ink-2);
+  margin: 0;
+  font-size: 12px;
+}
+
+.warn {
+  color: var(--danger);
+  margin: 0;
+  font-size: 12px;
+}
+
+.warn-row {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--danger);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.folder-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 11.5px;
+}
+
+.folder-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  direction: rtl;
+  text-align: left;
+}
+
+.folder-meta {
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.error-list {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--danger);
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.setting-label {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.setting-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.switch {
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: var(--fill);
+  position: relative;
+  transition: background var(--dur) var(--ease);
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.switch:checked {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.switch:checked::after {
+  transform: translateX(16px);
+  background: #fff;
+}
+
+.switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.segment {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  padding: 4px 11px;
+  font-size: 11.5px;
+}
+
+.segment.is-on {
+  background: var(--fill-hover);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.number-input {
+  width: 74px;
+  border: 1px solid var(--edge);
+  background: var(--fill);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+/* ---------- side actions and notice ---------- */
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 8px 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow-soft);
+  font-size: 12.5px;
+}
+
+.notice-error {
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  color: var(--danger);
+}
+
+.notice-text {
+  flex: 1;
+  white-space: pre-line;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+/*
+  The reference panel is 681px wide with six 104px thumbnails. Below that the
+  strip scrolls rather than wrapping, so no width-specific override is needed
+  beyond letting the two-column preview stack.
+*/
+@media (max-height: 700px) {
+  .app {
+    padding-top: 12vh;
+  }
+}
+
+@media (max-width: 720px) {
+  .app {
+    padding-top: 12vh;
+  }
+
+  .panel.has-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .preview {
+    border-left: 0;
+    border-top: 1px solid var(--edge);
+  }
+
+  .scopes-right {
+    margin-left: 0;
+  }
+}
+
+@media (max-height: 560px) {
+  .app {
+    /*
+     * The synthetic-data banner is fixed to the top of the viewport. Reserve
+     * its height only when it is actually rendered, which is the fixture mode,
+     * so the pill never slides under an honest label in the browser and the
+     * native branch, which has no banner, keeps every pixel.
+     */
+    padding: 6px 16px 4px;
+    gap: 8px;
+  }
+
+  /* Banner clearance: the label wraps to two lines at 720px and ends at y 53. */
+  body.is-fixture .app {
+    padding-top: 55px;
+  }
+
+  body.is-fixture .stack {
+    max-height: calc(100vh - 66px);
+  }
+
+  .pill,
+  .filter-sheet,
+  .scope-alerts,
+  .panel-tail,
+  .notice {
+    flex: none;
+  }
+
+  /*
+   * The sheet takes the leftover height. `.panel` has to become a flex column
+   * first: as a plain block its `.panel-main` child kept its natural 239px
+   * height and overflowed a 157px parent, which `.glass { overflow: hidden }`
+   * then clipped. That is the difference between a scrollable strip and a
+   * 20px sliver.
+   *
+   * `.filter-sheet` carries `.panel` too, so it has to be excluded explicitly:
+   * caught by this rule it became a shrinking flex container, was squeezed to
+   * 70px while its content ran to 154px, and the results panel then overlapped
+   * the filter buttons. `.has-preview` is left alone because it is a two column
+   * grid, and the filter row must size to its content, never shrink.
+   */
+  .panel:not(.has-preview):not(.filter-sheet) {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  /*
+   * With a preview open at the native size the sheet is two stacked regions, and
+   * there is not enough window for both. Measured at 720x460: the stack has 290px
+   * for the sheet, the preview's own content wants 465, and `max-height: 58%`
+   * never applied at all, because the sheet's height comes from its content so a
+   * percentage is indefinite and resolves to none. The preview ran to y 579, past
+   * the 460 window, and squeezed `.panel-main` to 0 while the glass clipping hid
+   * the caption and the whole metadata table.
+   *
+   * So the sizes have to be definite rather than content driven. The sheet takes
+   * the leftover, and the preview owns it entirely: at this height a 14px strip
+   * of thumbnails is not a usable result, so the preview takes the sheet and the
+   * position indicator and the step buttons keep stepping through results.
+   */
+  .panel.has-preview {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .panel.has-preview .panel-main {
+    display: none;
+  }
+
+  .panel.has-preview .preview {
+    flex: 1 1 auto;
+    min-height: 0;
+    border-left: 0;
+  }
+
+  /*
+   * The video fills the height it is given and letterboxes its own box, rather
+   * than being letterboxed by a 650px wide box that made a square clip look like
+   * two black bars either side of it.
+   *
+   * 32vh with a tighter body pad, not the 45vh above: measured here the preview
+   * body was 203px tall with a 179px content area, and a 45vh video is 207, so the
+   * caption naming the seeked position was pushed out of the visible area
+   * entirely. Video plus gap plus caption is 169 of 187 now. The e2e asserts the
+   * caption sits inside the visible body, so a change that re-hides it fails
+   * rather than passing quietly.
+   */
+  .panel.has-preview .preview-body {
+    padding: 8px 10px;
+  }
+
+  .preview-video {
+    width: auto;
+    max-width: 100%;
+    max-height: 32vh;
+    margin-inline: auto;
+  }
+
+  .panel-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  /*
+   * A full 104px thumbnail plus its own file name has to land inside the scroll
+   * port unscrolled, not as a sliver. Measured 5px short before these three.
+   */
+  .group-label {
+    margin-bottom: 6px;
+  }
+
+  .group-row {
+    padding-bottom: 4px;
+  }
+
+  .card-label {
+    margin-top: 5px;
+  }
+
+  /*
+   * Trim the chrome so the first strip row lands fully inside the scroll port
+   * without scrolling. Measured: the label was clipped by about 10px and the
+   * thumbnail by about 18px before these, and fully inside after.
+   *
+   * Only gaps and container padding move. No control gets smaller, no hit
+   * target shrinks, and the desktop 681/52/104/8 geometry is untouched.
+   */
+  .stack {
+    gap: 6px;
+    max-height: calc(100vh - 16px);
+  }
+
+  .scopes {
+    padding: 3px 16px;
+    gap: 4px;
+  }
+
+  .panel-body {
+    padding: 4px 16px 10px;
+  }
+
+  .filter-tools {
+    padding: 0 16px 2px;
+    gap: 6px;
+  }
+
+  .filter-detail {
+    padding-bottom: 0;
+  }
+
+  .filter-meta > summary {
+    padding: 2px 0;
+  }
+
+  /*
+   * The expanded metadata body floats instead of taking layout height.
+   *
+   * Measured, not estimated. At 720x460 the stack has 394px to share: the pill
+   * takes 52, the Backpack row 40 and the gaps 18, leaving 284 for the filter
+   * row and the results together. The results need exactly 152 to show a full
+   * 104px thumbnail and its file name, and the closed filter row already uses
+   * 130. Expanding the metadata cost 57 more, leaving the results 97 and pushing
+   * the thumbnail bottom to 438 against a scroll port ending at 402. 130 + 187 +
+   * 152 is 339, which cannot fit in 284 however the padding is arranged.
+   *
+   * So the open body is anchored to the filter row and overlays the results. It
+   * costs no layout height, the results keep their full 152px in both states,
+   * and nothing inside the filter row scrolls out of reach. The row has to drop
+   * `overflow: hidden`, or the glass clipping rule would cut the overlay off.
+   */
+  /*
+   * `z-index` is load bearing here, not decoration. `.glass` sets
+   * `backdrop-filter`, which creates a stacking context, so the overlay's own
+   * z-index 25 is trapped inside this row's context. The row itself painted
+   * before the results sheet and the overlay went underneath it: Playwright's
+   * `toBeVisible()` still passed, because an element behind another is
+   * "visible" to it, and only reading the screenshot showed the count, the
+   * status and the shortcut hints were not there at all. Promoting the row
+   * above the sheet puts the overlay back on top.
+   */
+  .filter-sheet {
+    position: relative;
+    overflow: visible;
+    z-index: 26;
+  }
+
+  .filter-detail-body {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 25;
+    margin-top: 4px;
+    padding: 8px 16px 10px;
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--edge);
+    background: var(--overlay-bg);
+    box-shadow: var(--shadow);
+    /* Its own ceiling, so an unusually long status cannot run off the window. */
+    max-height: 30vh;
+    overflow-y: auto;
+  }
+}
