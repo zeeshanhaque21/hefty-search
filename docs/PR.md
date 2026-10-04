@@ -27,10 +27,13 @@ Remote frontend [CI passed](https://github.com/zeeshanhaque21/hefty-search/actio
 Native application build and semantic end-to-end gates remain open.
 Initial [independent Muse UI review](https://github.com/zeeshanhaque21/hefty-search/blob/71cc194/docs/reviews/001-ui-review.md) failed with nine defects assigned back to Space Bunny.
 The fresh [repair recheck](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/reviews/002-ui-recheck.md) accepts F2-F9 but rejects F1 because an unresolved folder scope still issues an unconstrained search.
-Space Bunny is repairing that refusal path; reference fidelity remains failed.
+The subsequent [fresh scope review](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/reviews/004-ui-scope-refusal.md) accepts F1's refusal and stale-response handling.
+All nine original UI correctness findings now have independent acceptance; the [final development gate](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/007-ui-scope-refusal.md) passed coordinator-run typecheck, lint, 151 tests, and web build.
+Reference fidelity and native feature gates remain open.
 The passing frontend tests do not establish real indexing, native IPC, or semantic retrieval.
 The first remote frontend CI run [failed on WIP regression-test type errors](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37191268179); this is historical, not the result of the later passing snapshot.
 The inference builder reports real model execution and verified downloads; [independent model review is pending](https://github.com/zeeshanhaque21/hefty-search/blob/6d838f7/docs/verification/006-inference-handoff.md).
+The backend builder reports compilation and 154 passing unit tests, but [integration execution remains unproven](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/008-backend-unit-handoff.md).
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 
 ## Explicit limits

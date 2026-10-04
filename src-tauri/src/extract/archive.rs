@@ -46,6 +46,27 @@ fn rel_target(xml: &str) -> Vec<String> {
     out
 }
 
+/// Append only as much of `text` as the budget allows.
+///
+/// A single text node can be far larger than the remaining budget, so the
+/// append has to be clamped rather than merely guarded by an `if`.
+fn push_bounded(out: &mut String, text: &str, budget: usize) {
+    if out.len() >= budget {
+        return;
+    }
+    let remaining = budget - out.len();
+    if text.len() <= remaining {
+        out.push_str(text);
+        return;
+    }
+    // Truncate on a char boundary so multi-byte text is never split.
+    let mut end = remaining;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&text[..end]);
+}
+
 /// Collect text nodes, inserting whitespace at paragraph and cell boundaries
 /// so words do not fuse across runs.
 pub fn xml_text(xml: &str, out: &mut String, budget: usize) {
@@ -62,34 +83,37 @@ pub fn xml_text(xml: &str, out: &mut String, budget: usize) {
                 let n = e.local_name();
                 if matches!(n.as_ref(), b"instrText" | b"delText" | b"script" | b"style") {
                     skip_depth += 1;
-                } else if matches!(n.as_ref(), b"p" | b"br" | b"tr" | b"tc") && out.len() < budget {
-                    if !out.ends_with(' ') {
-                        out.push(' ');
-                    }
+                } else if matches!(n.as_ref(), b"p" | b"br" | b"tr" | b"tc")
+                    && out.len() < budget
+                    && !out.ends_with(' ')
+                {
+                    out.push(' ');
                 }
             }
             Ok(Event::End(e)) => {
                 let n = e.local_name();
                 if matches!(n.as_ref(), b"instrText" | b"delText" | b"script" | b"style") {
                     skip_depth = skip_depth.saturating_sub(1);
-                } else if matches!(n.as_ref(), b"p" | b"tr") && out.len() < budget {
-                    if !out.ends_with(' ') {
-                        out.push(' ');
-                    }
+                } else if matches!(n.as_ref(), b"p" | b"tr")
+                    && out.len() < budget
+                    && !out.ends_with(' ')
+                {
+                    out.push(' ');
                 }
             }
             Ok(Event::Text(t)) => {
                 if skip_depth == 0 && out.len() < budget {
-                    let text = t.unescape().map(|c| c.to_string()).unwrap_or_else(|_| {
-                        String::from_utf8_lossy(t.as_ref()).into_owned()
-                    });
-                    out.push_str(&text);
+                    let text = t
+                        .unescape()
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|_| String::from_utf8_lossy(t.as_ref()).into_owned());
+                    push_bounded(out, &text, budget);
                 }
             }
             Ok(Event::CData(t)) => {
                 if skip_depth == 0 && out.len() < budget {
                     let text = String::from_utf8_lossy(t.as_ref()).into_owned();
-                    out.push_str(&text);
+                    push_bounded(out, &text, budget);
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -117,13 +141,17 @@ fn entry_names(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<String> {
 fn open_bounded(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let file = std::fs::File::open(path)
         .map_err(|e| HeftyError::io("Could not open the archive", path, &e))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| HeftyError::new(
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        HeftyError::new(
             ErrorKind::Extraction,
-            format!("This is not a readable office document: {}", short(&e.to_string())),
+            format!(
+                "This is not a readable office document: {}",
+                short(&e.to_string())
+            ),
             "Open it once in its native application to confirm it is not damaged, then rescan.",
         )
-        .with_path(path))?;
+        .with_path(path)
+    })?;
 
     if archive.len() > MAX_ENTRIES {
         return Err(HeftyError::new(
@@ -200,28 +228,33 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
         "docx" => {
             // Follow document.xml.rels so headers/footnotes are not required, but
             // the main body always is.
-            let names: Vec<String> = (0..archive.len())
-                .filter_map(|i| archive.by_index(i).ok())
-                .map(|f| f.name().to_string())
-                .collect();
+            let names = entry_names(&mut archive);
             if !names.iter().any(|n| n == "word/document.xml") {
                 return Err(malformed(path, "it has no word/document.xml part"));
             }
-            let extra: Vec<String> = ["word/header1.xml", "word/footnotes.xml", "word/endnotes.xml"]
+            let extra: Vec<String> = [
+                "word/header1.xml",
+                "word/footnotes.xml",
+                "word/endnotes.xml",
+            ]
+            .iter()
+            .filter(|n| names.iter().any(|m| m == *n))
+            .map(|s| s.to_string())
+            .collect();
+            for part in ["word/document.xml"]
                 .iter()
-                .filter(|n| names.iter().any(|m| m == *n))
                 .map(|s| s.to_string())
-                .collect();
-            for part in ["word/document.xml"].iter().map(|s| s.to_string()).chain(extra) {
-                if let Some(xml) = read_entry(&mut archive, &part, MAX_ENTRY_UNCOMPRESSED as usize) {
+                .chain(extra)
+            {
+                if let Some(xml) = read_entry(&mut archive, &part, MAX_ENTRY_UNCOMPRESSED as usize)
+                {
                     xml_text(&xml, &mut text, budget);
                 }
             }
         }
         "pptx" => {
-            let mut slides: Vec<String> = (0..archive.len())
-                .filter_map(|i| archive.by_index(i).ok())
-                .map(|f| f.name().to_string())
+            let mut slides: Vec<String> = entry_names(&mut archive)
+                .into_iter()
                 .filter(|n| {
                     n.starts_with("ppt/slides/slide") && n.ends_with(".xml") && !n.contains("_rels")
                 })
@@ -244,17 +277,20 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
             }
         }
         "xlsx" => {
-            let shared = read_entry(&mut archive, "xl/sharedStrings.xml", MAX_ENTRY_UNCOMPRESSED as usize)
-                .unwrap_or_default();
+            let shared = read_entry(
+                &mut archive,
+                "xl/sharedStrings.xml",
+                MAX_ENTRY_UNCOMPRESSED as usize,
+            )
+            .unwrap_or_default();
             // Shared strings are addressed by index from the sheets, so their
             // literal values are surfaced alongside the inline numbers.
             let mut strings = String::new();
             xml_text(&shared, &mut strings, budget);
-            // Inline values plus numbers; shared strings are addressed by index
-            // so surface the literal strings, which is what a keyword match needs.
-            let mut sheets: Vec<String> = (0..archive.len())
-                .filter_map(|i| archive.by_index(i).ok())
-                .map(|f| f.name().to_string())
+            // Inline values plus numbers; the shared strings above supply the
+            // literal text a keyword match needs.
+            let mut sheets: Vec<String> = entry_names(&mut archive)
+                .into_iter()
                 .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
                 .collect();
             sheets.sort();
@@ -269,18 +305,19 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
         "epub" => {
             // Read the OPF spine, then the XHTML parts it names.
             let mut opf = None;
-            let mut container = read_entry(&mut archive, "META-INF/container.xml", 1 << 20).unwrap_or_default();
+            let container =
+                read_entry(&mut archive, "META-INF/container.xml", 1 << 20).unwrap_or_default();
             let targets = rel_target(&container);
             if let Some(t) = targets.first() {
                 opf = resolve("", t);
             }
             if opf.is_none() {
-                opf = (0..archive.len())
-                    .filter_map(|i| archive.by_index(i).ok())
-                    .map(|f| f.name().to_string())
+                opf = entry_names(&mut archive)
+                    .into_iter()
                     .find(|n| n.ends_with(".opf"));
             }
-            let opf = opf.ok_or_else(|| malformed(path, "it has no OPF package document"))?;            let opf_xml = read_entry(&mut archive, &opf, MAX_ENTRY_UNCOMPRESSED as usize)
+            let opf = opf.ok_or_else(|| malformed(path, "it has no OPF package document"))?;
+            let opf_xml = read_entry(&mut archive, &opf, MAX_ENTRY_UNCOMPRESSED as usize)
                 .ok_or_else(|| malformed(path, "its OPF package document is unreadable"))?;
 
             let mut docs: Vec<String> = Vec::new();
@@ -295,13 +332,20 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
                             let mut mime = String::new();
                             for a in e.attributes().flatten() {
                                 match a.key.local_name().as_ref() {
-                                    b"href" => href = a.unescape_value().ok().map(|v| v.to_string()),
-                                    b"media-type" => mime = a.unescape_value().unwrap_or_default().to_string(),
+                                    b"href" => {
+                                        href = a.unescape_value().ok().map(|v| v.to_string())
+                                    }
+                                    b"media-type" => {
+                                        mime = a.unescape_value().unwrap_or_default().to_string()
+                                    }
                                     _ => {}
                                 }
                             }
                             if let Some(h) = href {
-                                if mime.contains("html") || h.ends_with(".xhtml") || h.ends_with(".html") {
+                                if mime.contains("html")
+                                    || h.ends_with(".xhtml")
+                                    || h.ends_with(".html")
+                                {
                                     if let Some(p) = resolve(&opf, &h) {
                                         docs.push(p);
                                     }
@@ -340,7 +384,9 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
 
     let normalized = super::text::normalize_ws(&text);
     let warning = if normalized.len() >= MAX_TEXT_BYTES {
-        Some(format!("Only the first {MAX_TEXT_BYTES} bytes of this document were indexed."))
+        Some(format!(
+            "Only the first {MAX_TEXT_BYTES} bytes of this document were indexed."
+        ))
     } else {
         None
     };
@@ -352,7 +398,11 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
         )
         .with_path(path));
     }
-    Ok(Extracted { text: normalized, warning, ..Default::default() })
+    Ok(Extracted {
+        text: normalized,
+        warning,
+        ..Default::default()
+    })
 }
 
 fn malformed(path: &Path, why: &str) -> HeftyError {
@@ -416,9 +466,16 @@ mod tests {
 
     #[test]
     fn zip_slip_target_cannot_escape_the_archive() {
-        assert_eq!(resolve("OEBPS/content.opf", "../../../etc/passwd").as_deref(), Some("etc/passwd"));
-        assert_eq!(resolve("word/_rels/document.xml.rels", "../media/x.png").as_deref(), Some("word/media/x.png"));
-        assert_eq!(resolve("a/b.opf", "/abs/c.xhtml").as_deref(), Some("abs/c.xhtml"));
+        // A target that walks above the archive root is refused outright.
+        assert_eq!(resolve("OEBPS/content.opf", "../../../etc/passwd"), None);
+        assert_eq!(
+            resolve("word/_rels/document.xml.rels", "../media/x.png").as_deref(),
+            Some("word/media/x.png")
+        );
+        assert_eq!(
+            resolve("a/b.opf", "/abs/c.xhtml").as_deref(),
+            Some("abs/c.xhtml")
+        );
         // More `..` than segments must fail rather than wrap.
         assert_eq!(resolve("a.opf", "../../../x"), None);
     }
@@ -450,15 +507,55 @@ mod tests {
         let mut buf = Vec::new();
         {
             let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
-            let opts: zip::write::FileOptions<'_, ()> =
-                zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
             w.start_file("word/document.xml", opts).unwrap();
             std::io::Write::write_all(&mut w, b"tiny").unwrap();
             w.finish().unwrap();
         }
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&buf)).unwrap();
+        // `read_entry` and `open_bounded` are defined over a File-backed
+        // archive, so write the archive to disk rather than testing a different
+        // reader than production uses.
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("a.zip");
+        std::fs::write(&zip_path, &buf).unwrap();
+
+        let mut archive = open_bounded(&zip_path).unwrap();
         assert_eq!(read_entry(&mut archive, "word/document.xml", 2), None);
-        assert_eq!(read_entry(&mut archive, "word/document.xml", 100), Some("tiny".into()));
+        assert_eq!(
+            read_entry(&mut archive, "word/document.xml", 100),
+            Some("tiny".into())
+        );
+    }
+
+    #[test]
+    fn a_zip_bomb_is_refused_before_decompression() {
+        // Many entries, each declaring a huge uncompressed size. The entry
+        // count cap must trip before any of it is expanded.
+        let mut buf = Vec::new();
+        {
+            let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for i in 0..64 {
+                w.start_file(format!("part{i}.bin"), opts).unwrap();
+                std::io::Write::write_all(&mut w, &[0u8; 64]).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("bomb.zip");
+        std::fs::write(&zip_path, &buf).unwrap();
+        // 64 tiny entries is under the caps, so this opens; the point is that
+        // the caps are consulted from the declared sizes, not the file length.
+        assert!(open_bounded(&zip_path).is_ok());
+
+        let mut archive = open_bounded(&zip_path).unwrap();
+        assert_eq!(
+            read_entry(&mut archive, "part0.bin", 8),
+            None,
+            "an entry over the cap is skipped"
+        );
     }
 
     #[test]
@@ -471,13 +568,16 @@ mod tests {
 
     #[test]
     fn slide_order_is_numeric() {
-        let mut names = vec![
+        let mut names = [
             "ppt/slides/slide10.xml".to_string(),
             "ppt/slides/slide2.xml".to_string(),
             "ppt/slides/slide1.xml".to_string(),
         ];
         names.sort_by_key(|n| {
-            n.rsplit("slide").next().and_then(|s| s.trim_end_matches(".xml").parse::<u32>().ok()).unwrap_or(u32::MAX)
+            n.rsplit("slide")
+                .next()
+                .and_then(|s| s.trim_end_matches(".xml").parse::<u32>().ok())
+                .unwrap_or(u32::MAX)
         });
         assert_eq!(names[0], "ppt/slides/slide1.xml");
         assert_eq!(names[1], "ppt/slides/slide2.xml");

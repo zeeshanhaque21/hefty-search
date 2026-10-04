@@ -9,7 +9,7 @@ use crate::indexer::Progress;
 use crate::inference_bridge::InferenceBridge;
 // The wire type and the backend struct share a name, so the wire type is
 // imported under an explicit alias rather than shadowed.
-use crate::model::{AppState as WireAppState, FileIssue, FolderSummary, IndexingState, IndexingStatus, Settings};
+use crate::model::{AppState as WireAppState, FolderSummary, IndexingState, Settings};
 use crate::search::SearchIndex;
 use crate::store::{QuarantineEntry, Store};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 /// Persisted, non-sensitive preferences. Kept in a small JSON file next to the
 /// index; deliberately not encrypted because it holds no user content.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct SettingsFile {
     settings: Settings,
 }
@@ -31,7 +31,9 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     /// Quarantined rows awaiting a rebuild action.
     pub quarantine: Mutex<Vec<QuarantineEntry>>,
-    pub errors: Mutex<Vec<FileIssue>>,
+    /// User-facing error lines. Plain strings, because that is what the UI
+    /// renders; each line already carries its remediation.
+    pub errors: Mutex<Vec<String>>,
     settings_path: PathBuf,
     /// Active scan, if any.
     pub scan: Mutex<Option<crate::indexer::ScanHandle>>,
@@ -75,12 +77,15 @@ impl AppState {
 
     /// Test/preview construction with an injected key, never touching the user
     /// keychain or the real index.
+    ///
+    /// Behaves exactly like [`AppState::open`] apart from the key source, so a
+    /// test exercises the same settings load and recovery path as the app.
     pub fn open_for_test(index_dir: PathBuf, model_root: PathBuf, seed: u8) -> Result<Self> {
         std::fs::create_dir_all(&index_dir).ok();
         let key_provider = crate::crypto::FixedKeyProvider::new(seed);
         let store = Arc::new(Store::open(&index_dir.join("index.sqlite"), &key_provider)?);
         let (records, quarantine) = store.load_all()?;
-        Ok(Self {
+        let state = Self {
             index: RwLock::new(SearchIndex::build(&records)),
             inference: Arc::new(InferenceBridge::new(model_root)),
             progress: Arc::new(Progress::default()),
@@ -91,7 +96,10 @@ impl AppState {
             scan: Mutex::new(None),
             model_root: index_dir.clone(),
             store,
-        })
+        };
+        state.load_settings()?;
+        state.recover()?;
+        Ok(state)
     }
 
     /// Rescan the durable store and rebuild the in-memory index.
@@ -111,12 +119,9 @@ impl AppState {
     fn recover(&self) -> Result<()> {
         let n = self.store.requeue_inflight()?;
         if n > 0 {
-            self.errors.lock().expect("errors lock").push(FileIssue {
-                path: String::new(),
-                message: format!("Recovered {n} interrupted indexing job(s) from a previous session."),
-                action: "Indexing will continue automatically.".to_string(),
-                kind: "internal".to_string(),
-            });
+            self.errors.lock().expect("errors lock").push(format!(
+                "Recovered {n} interrupted indexing job(s) from a previous session; indexing continues automatically."
+            ));
         }
         Ok(())
     }
@@ -127,26 +132,23 @@ impl AppState {
         if !self.settings_path.exists() {
             return Ok(());
         }
-        let raw = std::fs::read_to_string(&self.settings_path).map_err(|e| {
-            HeftyError::io("Could not read settings", &self.settings_path, &e)
-        })?;
+        let raw = std::fs::read_to_string(&self.settings_path)
+            .map_err(|e| HeftyError::io("Could not read settings", &self.settings_path, &e))?;
         match serde_json::from_str::<SettingsFile>(&raw) {
             Ok(sf) => {
                 // People search is not implemented; force it off regardless of
                 // what is on disk so the UI cannot show a fake enabled toggle.
                 let mut settings = sf.settings;
-                settings.people_search_enabled = false;
-                settings.people_search_available = false;
+                settings.people_enabled = false;
+                settings.people_supported = false;
                 *self.settings.lock().expect("settings lock") = settings;
             }
             Err(_) => {
                 // A corrupt settings file must not brick the app.
-                self.errors.lock().expect("errors lock").push(FileIssue {
-                    path: self.settings_path.to_string_lossy().into_owned(),
-                    message: "Settings could not be read and defaults were used.".to_string(),
-                    action: "The file will be overwritten with defaults on next change.".to_string(),
-                    kind: "corrupt".to_string(),
-                });
+                self.errors.lock().expect("errors lock").push(format!(
+                    "{}: settings could not be read, so defaults were used; the file will be overwritten on the next change.",
+                    self.settings_path.display()
+                ));
             }
         }
         Ok(())
@@ -154,17 +156,25 @@ impl AppState {
 
     pub fn update_settings(&self, new: Settings) -> Result<()> {
         let mut sanitized = new;
-        // Unimplemented features cannot be turned on from the UI.
-        sanitized.people_search_enabled = false;
-        sanitized.people_search_available = false;
-        let body = serde_json::to_string_pretty(&SettingsFile { settings: sanitized.clone() })
-            .map_err(|e| {
-                HeftyError::new(ErrorKind::Internal, "Could not encode settings", "Report this as a bug.")
-                    .with_detail(e.to_string())
-            })?;
-        std::fs::write(&self.settings_path, body).map_err(|e| {
-            HeftyError::io("Could not save settings", &self.settings_path, &e)
+        // Unimplemented features cannot be turned on from the UI, and the UI is
+        // told so explicitly rather than being left to infer it.
+        sanitized.people_enabled = false;
+        sanitized.people_supported = false;
+        // Bound the page size so a hostile value cannot blow up the UI.
+        sanitized.results_per_group = sanitized.results_per_group.clamp(1, 500);
+        let body = serde_json::to_string_pretty(&SettingsFile {
+            settings: sanitized.clone(),
+        })
+        .map_err(|e| {
+            HeftyError::new(
+                ErrorKind::Internal,
+                "Could not encode settings",
+                "Report this as a bug.",
+            )
+            .with_detail(e.to_string())
         })?;
+        std::fs::write(&self.settings_path, body)
+            .map_err(|e| HeftyError::io("Could not save settings", &self.settings_path, &e))?;
         *self.settings.lock().expect("settings lock") = sanitized;
         Ok(())
     }
@@ -180,7 +190,10 @@ impl AppState {
                 id,
                 path: path.to_string_lossy().into_owned(),
                 file_count: count,
-                status: "indexed".to_string(),
+                // A folder is ready once recorded; run progress lives in
+                // AppState.indexing rather than being duplicated per folder.
+                status: "ready".to_string(),
+                last_error: None,
             });
         }
         Ok(out)
@@ -194,6 +207,27 @@ impl AppState {
 
     // ---- assembled state -------------------------------------------------
 
+    /// Summaries for every stored folder. Rows that fail decryption become an
+    /// "unavailable" summary carrying the reason rather than an empty list.
+    fn folder_summaries_reporting(&self, errors: &mut Vec<String>) -> Result<Vec<FolderSummary>> {
+        let (folders, failed) = self.store.folders_reporting()?;
+        errors.extend(failed);
+        let mut out = Vec::with_capacity(folders.len());
+        for (id, path) in folders {
+            let count = self.store.folder_record_count(&id)?;
+            out.push(FolderSummary {
+                id,
+                path: path.to_string_lossy().into_owned(),
+                file_count: count,
+                // A folder is ready once recorded; run progress lives in
+                // AppState.indexing rather than being duplicated per folder.
+                status: "ready".to_string(),
+                last_error: None,
+            });
+        }
+        Ok(out)
+    }
+
     pub fn app_state(&self) -> Result<WireAppState> {
         let indexing: IndexingState = self.progress.snapshot();
         let mut errors = self.errors.lock().expect("errors lock").clone();
@@ -201,30 +235,32 @@ impl AppState {
         // Surface quarantined rows so corruption is never invisible.
         let quarantine = self.quarantine.lock().expect("quarantine lock");
         for q in quarantine.iter() {
-            errors.push(FileIssue {
-                path: q.record_id.clone(),
-                message: format!("{} ({})", q.reason, "integrity check failed"),
-                action: "Run Rebuild index to re-extract the affected files.".to_string(),
-                kind: "corrupt".to_string(),
-            });
+            errors.push(format!(
+                "Record {} failed its integrity check: {}. Run Rebuild index to re-extract it.",
+                q.record_id, q.reason
+            ));
         }
         drop(quarantine);
 
+        // A folder row that cannot be decrypted is corruption, not a fatal error: the
+        // UI must still render so the user can act on the message.
+        let mut folder_errors = Vec::new();
+        let folders = self.folder_summaries_reporting(&mut folder_errors)?;
+        errors.extend(folder_errors);
+
         let models = self.inference.status();
         Ok(WireAppState {
-            folders: self.folder_summaries()?,
+            folders,
             indexing,
             models: models.clone(),
             settings: self.settings.lock().expect("settings lock").clone(),
             errors,
-            semantic_ready: models.ready && self.index.read().expect("index read").has_visual_vectors(),
         })
     }
 
     /// Whether semantic retrieval is currently usable end to end.
     pub fn semantic_ready(&self) -> bool {
-        self.inference.status().ready
-            && self.index.read().expect("index read").has_visual_vectors()
+        self.inference.status().ready && self.index.read().expect("index read").has_visual_vectors()
     }
 
     pub fn current_scan_running(&self) -> bool {
@@ -243,12 +279,8 @@ mod tests {
 
     fn state() -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
-        let s = AppState::open_for_test(
-            dir.path().join("index"),
-            dir.path().join("models"),
-            42,
-        )
-        .unwrap();
+        let s = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 42)
+            .unwrap();
         (dir, s)
     }
 
@@ -262,13 +294,15 @@ mod tests {
     #[test]
     fn people_search_cannot_be_enabled_through_settings() {
         let (_d, s) = state();
-        let mut settings = Settings::default();
-        settings.people_search_enabled = true;
-        settings.people_search_available = true;
+        let settings = Settings {
+            people_enabled: true,
+            people_supported: true,
+            ..Default::default()
+        };
         s.update_settings(settings).unwrap();
         let out = s.app_state().unwrap().settings;
-        assert!(!out.people_search_enabled, "unimplemented feature must stay off");
-        assert!(!out.people_search_available);
+        assert!(!out.people_enabled, "unimplemented feature must stay off");
+        assert!(!out.people_supported);
     }
 
     #[test]
@@ -277,15 +311,17 @@ mod tests {
         let index = dir.path().join("index");
         {
             let s = AppState::open_for_test(index.clone(), dir.path().join("models"), 42).unwrap();
-            let mut settings = Settings::default();
-            settings.reduce_motion = true;
-            settings.theme = crate::model::ThemeSetting::Dark;
+            let settings = Settings {
+                reduced_motion: true,
+                theme: crate::model::ThemeMode::Dark,
+                ..Default::default()
+            };
             s.update_settings(settings).unwrap();
         }
         let s2 = AppState::open_for_test(index, dir.path().join("models"), 42).unwrap();
         let out = s2.app_state().unwrap().settings;
-        assert!(out.reduce_motion);
-        assert_eq!(out.theme, crate::model::ThemeSetting::Dark);
+        assert!(out.reduced_motion);
+        assert_eq!(out.theme, crate::model::ThemeMode::Dark);
     }
 
     #[test]
@@ -297,7 +333,7 @@ mod tests {
         let s = AppState::open_for_test(index, dir.path().join("models"), 42).unwrap();
         let st = s.app_state().unwrap();
         assert_eq!(st.settings, Settings::default());
-        assert!(st.errors.iter().any(|e| e.kind == "corrupt"));
+        assert!(st.errors.iter().any(|e| e.contains("settings")));
     }
 
     #[test]
@@ -317,18 +353,32 @@ mod tests {
     #[test]
     fn recovery_reports_interrupted_jobs() {
         let (_d, s) = state();
-        s.store.enqueue("j1", std::path::Path::new("/x/a.txt"), "f1").unwrap();
+        s.store
+            .enqueue("j1", std::path::Path::new("/x/a.txt"), "f1")
+            .unwrap();
         s.store.claim_job().unwrap().unwrap();
         // A fresh open over the same directory simulates a restart.
         let index_dir = s.settings_path.parent().unwrap().to_path_buf();
         let s2 = AppState::open_for_test(index_dir, _d.path().join("models"), 42).unwrap();
-        assert!(s2.app_state().unwrap().errors.iter().any(|e| e.message.contains("Recovered 1")));
-        assert_eq!(s2.store.pending_job_count().unwrap(), 1, "the job must resume, not vanish");
+        assert!(s2
+            .app_state()
+            .unwrap()
+            .errors
+            .iter()
+            .any(|e| e.contains("Recovered 1")));
+        assert_eq!(
+            s2.store.pending_job_count().unwrap(),
+            1,
+            "the job must resume, not vanish"
+        );
     }
 
     #[test]
     fn indexing_status_is_idle_before_any_scan() {
         let (_d, s) = state();
-        assert_eq!(s.app_state().unwrap().indexing.status, IndexingStatus::Idle);
+        assert_eq!(
+            s.app_state().unwrap().indexing.status,
+            crate::model::IndexingStatus::Idle
+        );
     }
 }

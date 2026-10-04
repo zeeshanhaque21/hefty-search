@@ -1,17 +1,22 @@
 //! Tauri command surface.
 //!
-//! Command names are snake_case; every payload is camelCase. Result actions
-//! take a result id and resolve it against indexed records, never a raw path.
+//! Command names are snake_case; every payload is camelCase. Argument and return
+//! shapes are pinned to `src/lib/tauriBackend.ts` and `src/lib/types.ts`, which
+//! are the consuming side of this boundary.
+//!
+//! Result actions take an opaque `resultId` and resolve it against indexed
+//! records. No command accepts an arbitrary source path except `image_search`,
+//! which requires an explicitly chosen image inside a selected root.
 
 use crate::actions;
 use crate::error::{ErrorKind, HeftyError, Result};
 use crate::indexer::{self, IndexOptions};
 use crate::model::{
-    AppState, IndexMode, IndexingState, MediaKind, ModelStatus, PreviewPayload, SearchQuery,
-    SearchResponse, Settings, ThemeSetting,
+    iso8601, AppState, ImageSearchQuery, IndexingState, IndexingStatus, MediaKind, ModelStatus,
+    PreviewDetail, PreviewPayload, PreviewTextKind, SearchQuery, SearchResponse, Settings,
 };
 use crate::state::AppState as Backend;
-use crate::store::RecordState;
+use crate::store::{RecordState, StoredRecordLite};
 use std::path::{Path, PathBuf};
 use tauri::State;
 
@@ -21,18 +26,21 @@ type S<'a> = State<'a, Backend>;
 /// Full application state.
 #[tauri::command]
 pub fn get_state(state: S<'_>) -> Result<AppState> {
-    state.app_state()
+    app_state_of(&state)
 }
 
 /// Add folders chosen through the native picker.
 ///
-/// Paths are canonicalized here and re-validated by every later operation, so a
-/// renderer cannot introduce a root that was never picked.
+/// Paths arrive from `tauri-plugin-dialog`; they are canonicalized here and
+/// re-validated by every later operation, so a renderer cannot introduce a root
+/// that was never picked.
 #[tauri::command]
-pub async fn add_folders(
-    state: S<'_>,
-    paths: Vec<String>,
-) -> Result<AppState> {
+pub fn add_folders(state: S<'_>, paths: Vec<String>) -> Result<AppState> {
+    add_folders_impl(&state, paths)
+}
+
+/// Implementation behind `add_folders`, callable without a Tauri `State`.
+pub fn add_folders_impl(state: &Backend, paths: Vec<String>) -> Result<AppState> {
     if paths.is_empty() {
         return Err(HeftyError::new(
             ErrorKind::InvalidArgument,
@@ -40,14 +48,13 @@ pub async fn add_folders(
             "Choose at least one folder in the picker.",
         ));
     }
-    for raw in paths {
-        let path = PathBuf::from(raw);
-        let canonical = crate::paths::canonicalize(&path)?;
+    for raw in &paths {
+        let canonical = crate::paths::canonicalize(Path::new(raw))?;
         if !canonical.is_dir() {
             return Err(HeftyError::new(
                 ErrorKind::InvalidArgument,
                 "That selection is not a folder",
-                "Choose a folder, or add individual files instead.",
+                "Choose a folder to search.",
             )
             .with_path(&canonical));
         }
@@ -60,8 +67,12 @@ pub async fn add_folders(
 /// Remove a folder from the index. Original files are never deleted.
 #[tauri::command]
 pub fn remove_folder(state: S<'_>, folder_id: String) -> Result<AppState> {
-    let removed = state.store.remove_folder(&folder_id)?;
-    let _ = removed;
+    remove_folder_impl(&state, folder_id)
+}
+
+/// Implementation behind `remove_folder`.
+pub fn remove_folder_impl(state: &Backend, folder_id: String) -> Result<AppState> {
+    state.store.remove_folder(&folder_id)?;
     state.refresh_index()?;
     state.app_state()
 }
@@ -69,6 +80,11 @@ pub fn remove_folder(state: S<'_>, folder_id: String) -> Result<AppState> {
 /// Hybrid search.
 #[tauri::command]
 pub fn search(state: S<'_>, query: SearchQuery) -> Result<SearchResponse> {
+    search_impl(&state, query)
+}
+
+/// Implementation behind `search`.
+pub fn search_impl(state: &Backend, query: SearchQuery) -> Result<SearchResponse> {
     let has_visual = state.index.read().expect("index read").has_visual_vectors();
     let plan = state.inference.plan_query(&query.query, has_visual);
     let index = state.index.read().expect("index read");
@@ -83,23 +99,367 @@ pub fn pause_indexing(state: S<'_>) -> Result<AppState> {
     }
     {
         let mut s = state.progress.status.lock().expect("status lock");
-        s.status = crate::model::IndexingStatus::Paused;
+        s.status = IndexingStatus::Paused;
+        s.current_file = None;
     }
     state.app_state()
 }
 
-/// Resume indexing by re-running the scan; completed files are skipped.
+/// Resume indexing. Completed files are skipped, so this is cheap after a pause.
 #[tauri::command]
-pub async fn resume_indexing(state: S<'_>) -> Result<AppState> {
+pub fn resume_indexing(state: S<'_>) -> Result<AppState> {
     start_scan(&state)?;
     state.app_state()
 }
 
 /// Begin (or restart) a scan of every selected folder.
 #[tauri::command]
-pub async fn start_indexing(state: S<'_>) -> Result<AppState> {
+pub fn start_indexing(state: S<'_>) -> Result<AppState> {
     start_scan(&state)?;
     state.app_state()
+}
+
+/// Current indexing progress only, for cheap polling.
+#[tauri::command]
+pub fn get_indexing_status(state: S<'_>) -> IndexingState {
+    state.progress.snapshot()
+}
+
+/// Bounded preview for a result id.
+#[tauri::command]
+pub fn get_preview(state: S<'_>, result_id: String) -> Result<PreviewPayload> {
+    get_preview_impl(&state, result_id)
+}
+
+/// Implementation behind `get_preview`.
+pub fn get_preview_impl(state: &Backend, result_id: String) -> Result<PreviewPayload> {
+    let record = load_record(state, &result_id)?;
+    let path = resolve(state, &record)?;
+
+    // Only photos get an inline thumbnail; the payload is bounded and base64
+    // data-URL scoped to this one record, never an arbitrary path.
+    let local_url = if record.meta.kind == MediaKind::Photo {
+        crate::extract::image::thumbnail_data_url(&path).unwrap_or(None)
+    } else {
+        None
+    };
+
+    let (text, text_kind, truncated) = if record.secret.text.trim().is_empty() {
+        (None, Some(PreviewTextKind::None), false)
+    } else {
+        let (t, cut) = crate::search::preview_text(&record.secret.text);
+        let kind = if cut {
+            PreviewTextKind::Partial
+        } else {
+            PreviewTextKind::Text
+        };
+        (Some(t), Some(kind), cut)
+    };
+
+    let mut details = vec![PreviewDetail {
+        label: "Folder".to_string(),
+        value: path
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }];
+    if record.secret.ocr {
+        details.push(PreviewDetail {
+            label: "Text source".to_string(),
+            value: "OCR (recognised from the image)".to_string(),
+        });
+    }
+    if let Some(w) = &record.secret.warning {
+        details.push(PreviewDetail {
+            label: "Note".to_string(),
+            value: w.clone(),
+        });
+    }
+    if record.meta.state == RecordState::Quarantined {
+        details.push(PreviewDetail {
+            label: "Integrity".to_string(),
+            value: "This record failed its integrity check. Run Rebuild index to re-extract it."
+                .to_string(),
+        });
+    }
+
+    Ok(PreviewPayload {
+        id: result_id,
+        path: record.secret.path.clone(),
+        name: record.secret.name.clone(),
+        kind: record.meta.kind,
+        mime_type: Some(crate::search::mime_for(&record.secret.extension).to_string()),
+        size_bytes: Some(record.meta.size_bytes),
+        modified_at: Some(iso8601(record.meta.modified_unix)),
+        created_at: record.secret.timestamp_seconds.map(|t| iso8601(t as i64)),
+        width: record.secret.width,
+        height: record.secret.height,
+        text,
+        text_kind,
+        local_url,
+        truncated: Some(truncated),
+        details: Some(details),
+    })
+}
+
+/// Open a file with the system handler.
+#[tauri::command]
+pub fn open_file(state: S<'_>, result_id: String) -> Result<()> {
+    open_file_impl(&state, result_id)
+}
+
+/// Implementation behind `open_file`.
+pub fn open_file_impl(state: &Backend, result_id: String) -> Result<()> {
+    actions::open(&resolve(state, &load_record(state, &result_id)?)?)
+}
+
+/// Reveal a file in Finder or Explorer.
+#[tauri::command]
+pub fn reveal_file(state: S<'_>, result_id: String) -> Result<()> {
+    reveal_file_impl(&state, result_id)
+}
+
+/// Implementation behind `reveal_file`.
+pub fn reveal_file_impl(state: &Backend, result_id: String) -> Result<()> {
+    actions::reveal(&resolve(state, &load_record(state, &result_id)?)?)
+}
+
+/// Copy a record's path to the clipboard.
+#[tauri::command]
+pub fn copy_path(state: S<'_>, result_id: String) -> Result<()> {
+    copy_path_impl(&state, result_id)
+}
+
+/// Implementation behind `copy_path`.
+pub fn copy_path_impl(state: &Backend, result_id: String) -> Result<()> {
+    actions::copy_path(&resolve(state, &load_record(state, &result_id)?)?)
+}
+
+/// Rename a file. Only the name changes; the file stays in its folder.
+#[tauri::command]
+pub fn rename_file(state: S<'_>, result_id: String, new_name: String) -> Result<AppState> {
+    let record = load_record(&state, &result_id)?;
+    let roots = state.roots()?;
+    let path = actions::resolve_indexed(&record.secret.path, &roots)?;
+    let root = roots
+        .iter()
+        .find(|r| path.starts_with(r))
+        .cloned()
+        .ok_or_else(|| {
+            HeftyError::new(
+                ErrorKind::Forbidden,
+                "That file is outside the selected folders",
+                "Add its folder to the index, then retry.",
+            )
+        })?;
+
+    let new_path = actions::rename(&path, &new_name, &root)?;
+
+    // Keep the index consistent with the filesystem after a rename: drop the
+    // old row, then re-index under the new path.
+    state.store.delete_record(&result_id)?;
+    indexer::index_file(
+        &state.store,
+        &state.inference,
+        &new_path,
+        &root,
+        &IndexOptions {
+            with_vectors: false,
+        },
+    )?;
+    state.refresh_index()?;
+    state.app_state()
+}
+
+/// Search by an explicitly selected image.
+///
+/// `screenCapture` is accepted but not implemented: it reports that fact rather
+/// than quietly returning nothing.
+#[tauri::command]
+pub fn image_search(state: S<'_>, request: ImageSearchQuery) -> Result<SearchResponse> {
+    image_search_impl(&state, request)
+}
+
+/// Implementation behind `image_search`.
+pub fn image_search_impl(state: &Backend, request: ImageSearchQuery) -> Result<SearchResponse> {
+    if request.screen_capture == Some(true) {
+        return Ok(SearchResponse {
+            query: request.query.unwrap_or_default(),
+            results: Vec::new(),
+            total: 0,
+            semantic_ready: false,
+            warnings: vec![
+                "Screen capture search is not implemented yet. Choose an image file instead."
+                    .to_string(),
+            ],
+        });
+    }
+    let Some(raw) = request.image_path.clone() else {
+        return Err(HeftyError::new(
+            ErrorKind::InvalidArgument,
+            "No image was provided",
+            "Choose an image file to search by.",
+        ));
+    };
+    let roots = state.roots()?;
+    let p = actions::resolve_indexed(&raw, &roots)?;
+
+    let Some(embedding) = state.inference.embed_image(&p)? else {
+        return Ok(SearchResponse {
+            query: raw,
+            results: Vec::new(),
+            total: 0,
+            semantic_ready: false,
+            warnings: vec![
+                "Models are not ready, so image search is unavailable. Results would not be meaningful without them."
+                    .to_string(),
+            ],
+        });
+    };
+
+    let index = state.index.read().expect("index read");
+    let records: Vec<(String, Vec<f32>)> = index
+        .visual_pairs()
+        .map(|(id, v)| (id.to_string(), v.to_vec()))
+        .collect();
+    let cap = request.limit.unwrap_or(50).clamp(1, 500);
+    let hits = crate::search::fusion::rank_visual(&records, &embedding, 0.25);
+    let total = hits.len();
+    let candidates: Vec<crate::search::fusion::Candidate> = hits.into_iter().take(cap).collect();
+    let plan = crate::search::fusion::QueryPlan {
+        visual: Some(embedding),
+        text: None,
+        semantic_ready: true,
+        warnings: Vec::new(),
+    };
+    Ok(crate::search::fusion::assemble(
+        &raw,
+        candidates,
+        &|id| index.lookup(id),
+        &plan,
+        total,
+    ))
+}
+
+/// Model readiness and progress.
+#[tauri::command]
+pub fn get_model_status(state: S<'_>) -> ModelStatus {
+    state.inference.status()
+}
+
+/// Model status without a Tauri `State`, for the integration test.
+pub fn model_status_of(state: &Backend) -> ModelStatus {
+    state.inference.status()
+}
+
+/// Download and verify the pinned model set.
+///
+/// Progress is observable through `get_model_status` while this runs, so the UI
+/// can poll rather than needing a push channel.
+#[tauri::command]
+pub async fn prepare_models(state: S<'_>) -> Result<ModelStatus> {
+    let inference = state.inference.clone();
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        inference.prepare(|_fraction, _message| {
+            // The inference crate publishes live progress through status().
+        })
+    })
+    .await;
+
+    match joined {
+        Ok(Ok(())) => {
+            // Verify digests and load sessions before claiming readiness.
+            state.inference.load()?;
+            Ok(state.inference.status())
+        }
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(HeftyError::new(
+            ErrorKind::Internal,
+            format!("Model preparation could not start: {e}"),
+            "Check free disk space and network access, then retry.",
+        )),
+    }
+}
+
+/// Persist settings and return the full authoritative state.
+///
+/// Unimplemented features are forced off regardless of what the renderer sends.
+#[tauri::command]
+pub fn update_settings(state: S<'_>, settings: Settings) -> Result<AppState> {
+    update_settings_impl(&state, settings)
+}
+
+/// Implementation behind `update_settings`.
+pub fn update_settings_impl(state: &Backend, settings: Settings) -> Result<AppState> {
+    state.update_settings(settings)?;
+    state.app_state()
+}
+
+/// Quarantined records awaiting a rebuild.
+#[tauri::command]
+pub fn list_quarantine(state: S<'_>) -> Vec<String> {
+    list_quarantine_impl(&state)
+}
+
+/// Implementation behind `list_quarantine`.
+pub fn list_quarantine_impl(state: &Backend) -> Vec<String> {
+    state
+        .quarantine
+        .lock()
+        .expect("quarantine lock")
+        .iter()
+        .map(|q| q.record_id.clone())
+        .collect()
+}
+
+/// Drop quarantined rows and re-index, so the affected files are re-extracted.
+#[tauri::command]
+pub fn rebuild_index(state: S<'_>) -> Result<AppState> {
+    rebuild_index_impl(&state)
+}
+
+/// Implementation behind `rebuild_index`.
+pub fn rebuild_index_impl(state: &Backend) -> Result<AppState> {
+    let quarantined: Vec<String> = state
+        .quarantine
+        .lock()
+        .expect("quarantine lock")
+        .iter()
+        .map(|q| q.record_id.clone())
+        .collect();
+    for id in quarantined {
+        state.store.delete_record(&id)?;
+    }
+    state.refresh_index()?;
+    start_scan(state)?;
+    state.app_state()
+}
+
+/// Application state without a Tauri \`State\`.
+pub fn app_state_of(state: &Backend) -> Result<AppState> {
+    state.app_state()
+}
+
+// ---- helpers ------------------------------------------------------------
+
+/// A decrypted record plus any per-file extraction warning.
+type Record = StoredRecordLite;
+
+fn load_record(state: &Backend, id: &str) -> Result<Record> {
+    let (records, _) = state.store.load_all()?;
+    records.into_iter().find(|r| r.id == id).ok_or_else(|| {
+        HeftyError::new(
+            ErrorKind::NotFound,
+            "That result is no longer in the index",
+            "Rescan the folder to refresh results.",
+        )
+        .with_detail(format!("id={id}"))
+    })
+}
+
+fn resolve(state: &Backend, record: &Record) -> Result<PathBuf> {
+    let roots = state.roots()?;
+    actions::resolve_indexed(&record.secret.path, &roots)
 }
 
 fn start_scan(state: &Backend) -> Result<()> {
@@ -118,25 +478,17 @@ fn start_scan(state: &Backend) -> Result<()> {
             "Wait for the current run to finish, or pause it first.",
         ));
     }
-    let with_vectors = state
-        .settings
-        .lock()
-        .expect("settings lock")
-        .index_mode
-        == IndexMode::ContentAndVectors;
+    let with_vectors = state.semantic_ready();
 
-    // One worker per selected folder, joined into a single handle chain so
-    // progress is cumulative across the whole run.
     let mut handles = Vec::new();
     for root in roots {
-        let handle = indexer::spawn_scan(
+        handles.push(indexer::spawn_scan(
             state.store.clone(),
             state.inference.clone(),
             root,
             state.progress.clone(),
             IndexOptions { with_vectors },
-        );
-        handles.push(handle);
+        ));
     }
     // Join in the background so the command returns immediately.
     std::thread::spawn(move || {
@@ -147,299 +499,76 @@ fn start_scan(state: &Backend) -> Result<()> {
     Ok(())
 }
 
-/// Current indexing progress only, for cheap polling.
-#[tauri::command]
-pub fn get_indexing_status(state: S<'_>) -> IndexingState {
-    state.progress.snapshot()
-}
-
-/// Bounded preview for a result id.
-#[tauri::command]
-pub fn get_preview(state: S<'_>, id: String) -> Result<PreviewPayload> {
-    let record = load_record(&state, &id)?;
-    let kind = record.meta.kind;
-    let name = record.secret.name.clone();
-
-    let thumbnail_url = if kind == MediaKind::Photo {
-        let roots = state.roots()?;
-        let path = actions::resolve_indexed(&record.secret.path, &roots)?;
-        crate::extract::image::thumbnail_data_url(&path).unwrap_or(None)
-    } else {
-        None
-    };
-
-    let mut warning = None;
-    if record.meta.state == RecordState::Quarantined {
-        warning = Some("This record failed its integrity check and is awaiting a rebuild.".to_string());
-    }
-    let (text, truncated) = if record.secret.text.trim().is_empty() {
-        (None, false)
-    } else {
-        let (t, tr) = crate::search::preview_text(&record.secret.text);
-        (Some(t), tr)
-    };
-
-    Ok(PreviewPayload {
-        id,
-        name,
-        kind,
-        thumbnail_url,
-        text,
-        truncated,
-        warning,
-    })
-}
-
-/// Open a file with the system handler.
-#[tauri::command]
-pub fn open_file(state: S<'_>, id: String) -> Result<()> {
-    let path = resolve(&state, &id)?;
-    actions::open(&path)
-}
-
-/// Reveal a file in Finder or Explorer.
-#[tauri::command]
-pub fn reveal_file(state: S<'_>, id: String) -> Result<()> {
-    let path = resolve(&state, &id)?;
-    actions::reveal(&path)
-}
-
-/// Copy a record's path to the clipboard.
-#[tauri::command]
-pub fn copy_path(state: S<'_>, id: String) -> Result<()> {
-    let path = resolve(&state, &id)?;
-    actions::copy_path(&path)
-}
-
-/// Rename a file. Only the name changes; the file stays in its folder.
-#[tauri::command]
-pub fn rename_file(state: S<'_>, id: String, new_name: String) -> Result<AppState> {
-    let record = load_record(&state, &id)?;
-    let roots = state.roots()?;
-    let path = actions::resolve_indexed(&record.secret.path, &roots)?;
-    let root = roots
-        .iter()
-        .find(|r| path.starts_with(r))
-        .cloned()
-        .ok_or_else(|| {
-            HeftyError::new(
-                ErrorKind::Forbidden,
-                "That file is outside the selected folders",
-                "Add its folder to the index, then retry.",
-            )
-        })?;
-
-    let new_path = actions::rename(&path, &new_name, &root)?;
-
-    // Keep the index consistent with the filesystem after a rename.
-    state.store.delete_record(&id)?;
-    let _ = state.refresh_index();
-    let _ = indexer::index_file(
-        &state.store,
-        &state.inference,
-        &new_path,
-        &root,
-        &IndexOptions { with_vectors: false },
-    );
-    state.refresh_index()?;
-    state.app_state()
-}
-
-/// Search by an explicitly selected image, for the visual lane.
-#[tauri::command]
-pub fn image_search(
-    state: S<'_>,
-    path: String,
-    limit: Option<usize>,
-) -> Result<SearchResponse> {
-    let roots = state.roots()?;
-    let p = actions::resolve_indexed(&path, &roots)?;
-    let Some(embedding) = state.inference.embed_image(&p)? else {
-        return Ok(SearchResponse {
-            query: path,
-            results: Vec::new(),
-            total: 0,
-            semantic_ready: false,
-            warnings: vec![
-                "Models are not ready, so image search is unavailable. Results would not be meaningful without them."
-                    .to_string(),
-            ],
-        });
-    };
-    let index = state.index.read().expect("index read");
-    // Rank the in-memory visual vectors against the query image.
-    let records: Vec<(String, Vec<f32>)> = index
-        .visual_pairs()
-        .map(|(id, v)| (id.to_string(), v.to_vec()))
-        .collect();
-    let cap = limit.unwrap_or(50).clamp(1, 500);
-    let hits = crate::search::fusion::rank_visual(&records, &embedding, 0.25);
-    let total = hits.len();
-    let candidates: Vec<crate::search::fusion::Candidate> = hits.into_iter().take(cap).collect();
-    let plan = crate::search::fusion::QueryPlan {
-        visual: Some(embedding),
-        text: None,
-        semantic_ready: true,
-        warnings: Vec::new(),
-    };
-    Ok(crate::search::fusion::assemble(
-        &path,
-        candidates,
-        &|id| index.lookup(id).cloned(),
-        &plan,
-        total,
-    ))
-}
-
-/// Model readiness and progress.
-#[tauri::command]
-pub fn get_model_status(state: S<'_>) -> ModelStatus {
-    state.inference.status()
-}
-
-/// Download and verify the pinned model set.
-#[tauri::command]
-pub async fn prepare_models(state: S<'_>) -> Result<ModelStatus> {
-    let inference = state.inference.clone();
-    // Progress is observable through get_model_status while this runs.
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        inference.prepare(|_fraction, _message| {
-            // The inference crate publishes live status through status();
-            // no extra channel is needed here.
-        })
-    })
-    .await;
-
-    match result {
-        Ok(Ok(())) => {
-            let _ = state.inference.load();
-            Ok(state.inference.status())
-        }
-        Ok(Err(e)) => Err(e),
-        Err(e) => Err(HeftyError::new(
-            ErrorKind::Internal,
-            format!("Model preparation failed to start: {e}"),
-            "Retry. If it persists, check free disk space and network access.",
-        )),
-    }
-}
-
-/// Persist settings. Unimplemented features are forced off.
-#[tauri::command]
-pub fn update_settings(state: S<'_>, settings: Settings) -> Result<AppState> {
-    state.update_settings(settings)?;
-    state.app_state()
-}
-
-/// Quarantined records awaiting a rebuild.
-#[tauri::command]
-pub fn list_quarantine(state: S<'_>) -> Vec<String> {
-    state
-        .quarantine
-        .lock()
-        .expect("quarantine lock")
-        .iter()
-        .map(|q| q.record_id.clone())
-        .collect()
-}
-
-/// Delete quarantine rows so the next open re-reads the affected files.
-#[tauri::command]
-pub fn rebuild_index(state: S<'_>) -> Result<AppState> {
-    let quarantined: Vec<String> = state
-        .quarantine
-        .lock()
-        .expect("quarantine lock")
-        .iter()
-        .map(|q| q.record_id.clone())
-        .collect();
-    for id in quarantined {
-        state.store.delete_record(&id)?;
-    }
-    state.refresh_index()?;
-    // Re-index every selected folder so the affected files are re-extracted.
-    start_scan(&state)?;
-    state.app_state()
-}
-
-/// Escape hatch for the dev smoke test; not exposed to the renderer.
-#[tauri::command]
-pub fn index_now(state: S<'_>, root: String) -> Result<usize> {
-    let roots = state.roots()?;
-    let canonical = crate::paths::canonicalize(Path::new(&root))?;
-    if !roots.iter().any(|r| canonical.starts_with(r)) {
-        return Err(HeftyError::new(
-            ErrorKind::Forbidden,
-            "That folder has not been selected",
-            "Add it with the native picker first.",
-        ));
-    }
-    let id = crate::store::record_id(&canonical);
-    state.store.add_folder(&id, &canonical)?;
-    let files = indexer::collect_files(&canonical)?;
-    let n = files.len();
-    let opts = IndexOptions { with_vectors: false };
-    for f in &files {
-        let _ = indexer::index_file(&state.store, &state.inference, f, &canonical, &opts);
-    }
-    state.refresh_index()?;
-    Ok(n)
-}
-
-// ---- helpers ------------------------------------------------------------
-
-fn load_record(state: &Backend, id: &str) -> Result<crate::store::LoadedRecord> {
-    let (records, _) = state.store.load_all()?;
-    records
-        .into_iter()
-        .find(|r| r.id == id)
-        .ok_or_else(|| {
-            HeftyError::new(
-                ErrorKind::NotFound,
-                "That result is no longer in the index",
-                "Rescan the folder to refresh results.",
-            )
-            .with_detail(format!("id={id}"))
-        })
-}
-
-fn resolve(state: &Backend, id: &str) -> Result<PathBuf> {
-    let record = load_record(state, id)?;
-    let roots = state.roots()?;
-    actions::resolve_indexed(&record.secret.path, &roots)
-}
-
-/// Convenience for tests and the CLI smoke: build a state and index a folder.
-pub fn index_folder_for_test(state: &Backend, root: &Path) -> Result<usize> {
+/// Synchronously index one selected folder. Used by the integration test and the
+/// CLI smoke path so a test can assert on a finished scan.
+pub fn index_folder_sync(state: &Backend, root: &Path) -> Result<usize> {
     let canonical = crate::paths::canonicalize(root)?;
     let id = crate::store::record_id(&canonical);
     state.store.add_folder(&id, &canonical)?;
     let files = indexer::collect_files(&canonical)?;
-    let opts = IndexOptions { with_vectors: false };
+    let opts = IndexOptions {
+        with_vectors: state.semantic_ready(),
+    };
+    let mut indexed = 0usize;
     for f in &files {
         indexer::index_file(&state.store, &state.inference, f, &canonical, &opts)?;
+        indexed += 1;
     }
     state.refresh_index()?;
-    Ok(files.len())
-}
-
-/// Settings default helper for the frontend bootstrap.
-#[tauri::command]
-pub fn default_settings() -> Settings {
-    Settings { theme: ThemeSetting::System, ..Settings::default() }
+    Ok(indexed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::SearchQuery;
+    use crate::crypto::FixedKeyProvider;
+    use crate::store::Store;
+    use std::fs;
 
+    /// Builds a backend against a scratch directory with an injected key, so
+    /// neither the login keychain nor any user index is touched.
     fn build(dir: &tempfile::TempDir) -> Backend {
-        Backend::open_for_test(dir.path().join("index"), dir.path().join("models"), 77).unwrap()
+        let index = dir.path().join("index");
+        Backend::open_for_test(index, dir.path().join("models"), 77).unwrap()
+    }
+
+    fn library(dir: &tempfile::TempDir) -> PathBuf {
+        let lib = dir.path().join("library");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(
+            lib.join("invoice-4471.txt"),
+            "ACME invoice 4471 total 129.50",
+        )
+        .unwrap();
+        fs::write(lib.join("notes.md"), "groceries milk bread coffee").unwrap();
+        lib
     }
 
     #[test]
-    fn unknown_result_id_is_not_found_not_a_path_leak() {
+    fn search_returns_lexical_results_with_an_explicit_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = library(&dir);
+        let s = build(&dir);
+        index_folder_sync(&s, &lib).unwrap();
+
+        let plan = s.inference.plan_query("invoice", true);
+        let resp = s.index.read().unwrap().search(
+            &SearchQuery {
+                query: "invoice".into(),
+                ..Default::default()
+            },
+            &plan,
+        );
+        assert_eq!(resp.results.len(), 1);
+        assert!(
+            !resp.semantic_ready,
+            "no models present, so semantic must be false"
+        );
+        assert!(!resp.warnings.is_empty(), "a missing model must be stated");
+    }
+
+    #[test]
+    fn unknown_result_id_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let s = build(&dir);
         let err = load_record(&s, "does-not-exist").unwrap_err();
@@ -448,57 +577,47 @@ mod tests {
     }
 
     #[test]
-    fn search_returns_lexical_results_with_an_explicit_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        let lib = dir.path().join("library");
-        std::fs::create_dir_all(&lib).unwrap();
-        std::fs::write(lib.join("invoice-4471.txt"), "ACME invoice 4471 total 129.50").unwrap();
-        let s = build(&dir);
-        index_folder_for_test(&s, &lib).unwrap();
-
-        let r = s.inference.plan_query("invoice", true);
-        let resp = s.index.read().unwrap().search(&SearchQuery { query: "invoice".into(), ..Default::default() }, &r);
-        assert_eq!(resp.results.len(), 1);
-        assert!(!resp.semantic_ready, "no models, so semantic must be false");
-        assert!(!resp.warnings.is_empty());
-    }
-
-    #[test]
     fn remove_folder_leaves_originals_intact() {
         let dir = tempfile::tempdir().unwrap();
-        let lib = dir.path().join("library");
-        std::fs::create_dir_all(&lib).unwrap();
-        let f = lib.join("keep.txt");
-        std::fs::write(&f, "original bytes").unwrap();
+        let lib = library(&dir);
+        let f = lib.join("notes.md");
+        let before = fs::read(&f).unwrap();
         let s = build(&dir);
-        index_folder_for_test(&s, &lib).unwrap();
+        index_folder_sync(&s, &lib).unwrap();
         let folder_id = s.folder_summaries().unwrap()[0].id.clone();
         s.store.remove_folder(&folder_id).unwrap();
         s.refresh_index().unwrap();
-        assert_eq!(std::fs::read(&f).unwrap(), b"original bytes");
+        assert_eq!(
+            fs::read(&f).unwrap(),
+            before,
+            "originals must survive index removal"
+        );
         assert!(s.folder_summaries().unwrap().is_empty());
     }
 
     #[test]
     fn rename_through_the_command_updates_the_index() {
         let dir = tempfile::tempdir().unwrap();
-        let lib = dir.path().join("library");
-        std::fs::create_dir_all(&lib).unwrap();
-        std::fs::write(lib.join("draft.txt"), "content").unwrap();
+        let lib = library(&dir);
         let s = build(&dir);
-        index_folder_for_test(&s, &lib).unwrap();
+        index_folder_sync(&s, &lib).unwrap();
 
-        let id = s.store.load_all().unwrap().0[0].id.clone();
-        let path = actions::resolve_indexed(&s.store.load_all().unwrap().0[0].secret.path, &s.roots().unwrap()).unwrap();
-        let _ = id;
-        let renamed = actions::rename(&path, "final.txt", &lib).unwrap();
-        s.store.delete_record(&crate::store::record_id(&path)).unwrap();
+        let record = load_record(&s, &record_id_named(&s, "notes.md")).unwrap();
+        let new_path = actions::rename(
+            &actions::resolve_indexed(&record.secret.path, &s.roots().unwrap()).unwrap(),
+            "journal.md",
+            &lib,
+        )
+        .unwrap();
+        s.store.delete_record(&record.id).unwrap();
         indexer::index_file(
             &s.store,
             &s.inference,
-            &renamed,
+            &new_path,
             &lib,
-            &IndexOptions { with_vectors: false },
+            &IndexOptions {
+                with_vectors: false,
+            },
         )
         .unwrap();
         s.refresh_index().unwrap();
@@ -511,52 +630,143 @@ mod tests {
             .iter()
             .map(|r| r.secret.name.clone())
             .collect();
-        assert_eq!(names, vec!["final.txt".to_string()]);
+        assert!(names.contains(&"journal.md".to_string()));
+        assert!(!names.contains(&"notes.md".to_string()));
+    }
+
+    fn record_id_named(s: &Backend, name: &str) -> String {
+        s.store
+            .load_all()
+            .unwrap()
+            .0
+            .into_iter()
+            .find(|r| r.secret.name == name)
+            .map(|r| r.id)
+            .expect("record exists")
     }
 
     #[test]
-    fn index_now_rejects_an_unselected_folder() {
+    fn preview_text_is_bounded_and_flagged_partial() {
         let dir = tempfile::tempdir().unwrap();
+        let lib = library(&dir);
+        fs::write(lib.join("big.txt"), "word ".repeat(20_000)).unwrap();
         let s = build(&dir);
-        let outside = dir.path().join("elsewhere");
-        std::fs::create_dir_all(&outside).unwrap();
-        let err = index_now(&s, outside.to_string_lossy().into_owned()).unwrap_err();
-        assert_eq!(err.kind, ErrorKind::Forbidden);
-    }
+        index_folder_sync(&s, &lib).unwrap();
 
-    #[test]
-    fn preview_text_is_bounded_and_flagged() {
-        let dir = tempfile::tempdir().unwrap();
-        let lib = dir.path().join("library");
-        std::fs::create_dir_all(&lib).unwrap();
-        std::fs::write(lib.join("big.txt"), "word ".repeat(20_000)).unwrap();
-        let s = build(&dir);
-        index_folder_for_test(&s, &lib).unwrap();
-        let id = s.store.load_all().unwrap().0[0].id.clone();
-        let p = get_preview(&s, id).unwrap();
-        assert!(p.truncated, "a large document must be flagged as truncated");
+        let id = record_id_named(&s, "big.txt");
+        let p = get_preview_impl(&s, id).unwrap();
+        assert_eq!(p.text_kind, Some(PreviewTextKind::Partial));
+        assert_eq!(p.truncated, Some(true));
         assert!(p.text.unwrap().chars().count() <= crate::search::PREVIEW_TEXT_LIMIT);
+    }
+
+    #[test]
+    fn preview_carries_mime_size_and_modified_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = library(&dir);
+        let s = build(&dir);
+        index_folder_sync(&s, &lib).unwrap();
+        let p = get_preview_impl(&s, record_id_named(&s, "notes.md")).unwrap();
+        assert_eq!(p.mime_type.as_deref(), Some("text/markdown"));
+        assert!(p.size_bytes.unwrap() > 0);
+        assert!(p.modified_at.unwrap().ends_with('Z'));
+        assert_eq!(p.text_kind, Some(PreviewTextKind::Text));
     }
 
     #[test]
     fn quarantine_listing_is_empty_for_a_healthy_index() {
         let dir = tempfile::tempdir().unwrap();
         let s = build(&dir);
-        assert!(list_quarantine(&s).is_empty());
+        assert!(list_quarantine_impl(&s).is_empty());
     }
 
     #[test]
     fn image_search_without_models_reports_unavailable() {
         let dir = tempfile::tempdir().unwrap();
-        let lib = dir.path().join("library");
-        std::fs::create_dir_all(&lib).unwrap();
-        std::fs::write(lib.join("a.png"), [0u8; 8]).unwrap();
+        let lib = library(&dir);
+        // A real, decodable PNG so the failure under test is the missing model,
+        // not a bad input file.
+        let img = lib.join("photo.png");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([10, 20, 30]))
+            .save(&img)
+            .unwrap();
         let s = build(&dir);
-        index_folder_for_test(&s, &lib).unwrap();
-        let p = lib.join("a.png");
-        let r = image_search(&s, p.to_string_lossy().into_owned(), None).unwrap();
-        assert!(!r.semantic_ready);
-        assert!(!r.warnings.is_empty(), "a missing model must be stated, not hidden");
+        index_folder_sync(&s, &lib).unwrap();
+
+        let r = image_search_impl(
+            &s,
+            ImageSearchQuery {
+                image_path: Some(img.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !r.semantic_ready,
+            "without models the backend must not claim readiness"
+        );
         assert!(r.results.is_empty());
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("Models are not ready")),
+            "the missing model must be stated: {:?}",
+            r.warnings
+        );
+    }
+
+    #[test]
+    fn image_search_rejects_a_non_image_input_as_a_caller_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = library(&dir);
+        let s = build(&dir);
+        index_folder_sync(&s, &lib).unwrap();
+        // A markdown file is not an image. That is a caller error and stays
+        // visible, rather than being folded into a missing-model message.
+        let err = image_search_impl(
+            &s,
+            ImageSearchQuery {
+                image_path: Some(lib.join("notes.md").to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Extraction);
+    }
+
+    #[test]
+    fn image_search_reports_screen_capture_as_unimplemented() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = build(&dir);
+        let r = image_search_impl(
+            &s,
+            ImageSearchQuery {
+                screen_capture: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!r.semantic_ready);
+        assert!(r.warnings[0].contains("not implemented"));
+    }
+
+    #[test]
+    fn image_search_requires_an_image_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = build(&dir);
+        assert_eq!(
+            image_search_impl(&s, ImageSearchQuery::default())
+                .unwrap_err()
+                .kind,
+            ErrorKind::InvalidArgument
+        );
+    }
+
+    #[test]
+    fn store_is_shared_across_threads_safely() {
+        // The indexing worker runs on its own thread, so the store must be Sync.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Store>();
+        assert_send_sync::<FixedKeyProvider>();
     }
 }

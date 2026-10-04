@@ -73,13 +73,20 @@ test('scope, escape layering and menu dismissal behave in the browser', async ({
   await expect(field).toHaveValue('bridge after:7d');
   await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
 
-  // The folder selector offers a resolvable folder and reports a bad one.
+  // An unresolvable folder is refused, not searched loosely: no result rows may
+  // remain and the scope control must be flagged.
   const folder = page.getByLabel(/folder scope/i);
   await expect(folder).toBeVisible();
   await field.fill('bridge in:NoSuchFolder');
   await expect(page.getByText(/no indexed folder matches/i)).toBeVisible();
   await expect(folder).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeHidden();
+  await expect(page.getByText(/^\d+ matches$/)).toBeHidden();
+
+  // Recovering the scope searches again.
   await field.fill('bridge');
+  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await expect(folder).not.toHaveAttribute('aria-invalid', 'true');
 
   // Escape closes the suggestion list without eating the query.
   await field.fill('/theme da');

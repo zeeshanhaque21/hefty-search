@@ -22,4 +22,5 @@ test-results/
 playwright-report/
 *.bak
 *.bak[0-9]*
+*.rs.b
 src-tauri/gen/

@@ -133,19 +133,12 @@ export function usePanel() {
   // every 1200 ms index poll mint a new callback identity and re-issue a search
   // that could not have returned anything different.
   const resultsPerGroup = appState?.settings.resultsPerGroup;
-  // A poll that only advances progress counters must not look like a different
-  // library, so the folder list the search callback reads is keyed by identity
-  // rather than by array reference.
-  // A poll that only advances progress counters must not look like a different
-  // library, so the folder list the search callback closes over is rebuilt only
-  // when the set of folder identities actually changes.
-  // Content-derived key, recomputed cheaply every render, so the memo below
-  // keys on library identity instead of array identity.
+  // An index poll returns a new folders array every tick while changing nothing
+  // the request depends on, so this list is keyed on content rather than on array
+  // identity. Re-searching because a progress counter moved is the bug this avoids.
   const folderKey = (appState?.folders ?? [])
     .map((folder) => `${folder.id}:${folder.path}`)
     .join('|');
-  // Keyed on content, not reference: an index poll returns a new array every
-  // tick, and re-searching on a progress counter is the bug this avoids.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberate content key
   const folders = useMemo(() => appState?.folders ?? [], [folderKey]);
 
@@ -156,6 +149,9 @@ export function usePanel() {
   const searchTimer = useRef<number | null>(null);
 
   const runSearch = useCallback(async () => {
+    // The generation is bumped first, before any refusal, so a request that was
+    // already in flight can never write into the panel after this one decided the
+    // scope is unusable.
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
     const local = parseQuery(query);
@@ -168,7 +164,20 @@ export function usePanel() {
       limit: resultsPerGroup,
       folders,
     });
-    setSearchError(resolved.errors.length > 0 ? resolved.errors.join(' ') : null);
+
+    // A query the panel cannot honour is refused, not searched loosely. Sending it
+    // without folderId would widen the scope to the whole library and show results
+    // that do not belong to the folder the user asked for, so nothing is sent.
+    const scopeRefused = resolved.errors.length > 0;
+    if (scopeRefused) {
+      setSearchError(resolved.errors.join(' '));
+      setResponse(null);
+      setSelectedId(null);
+      setSearching(false);
+      return;
+    }
+
+    setSearchError(null);
     setSearching(true);
     try {
       const next = await backend.search(resolved.request);

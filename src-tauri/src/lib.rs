@@ -48,6 +48,9 @@ pub fn run() {
         .unwrap_or_else(default_model_root);
 
     tauri::Builder::default()
+        // Native folder picker. The renderer receives only paths the user chose
+        // in this dialog, and the backend re-canonicalizes them.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
             let backend = AppState::open(index_dir.clone(), model_root.clone())?;
@@ -89,7 +92,10 @@ pub fn describe_error(e: &HeftyError) -> String {
 pub use error::ErrorKind as PublicErrorKind;
 
 /// Convenience used by the CLI smoke test.
-pub fn open_backend(index_dir: std::path::PathBuf, model_root: std::path::PathBuf) -> Result<AppState> {
+pub fn open_backend(
+    index_dir: std::path::PathBuf,
+    model_root: std::path::PathBuf,
+) -> Result<AppState> {
     AppState::open(index_dir, model_root)
 }
 

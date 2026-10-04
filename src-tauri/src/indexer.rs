@@ -9,7 +9,7 @@
 use crate::error::{ErrorKind, HeftyError, Result};
 use crate::extract::{self, ocr, Extracted};
 use crate::inference_bridge::InferenceBridge;
-use crate::model::{FileIssue, IndexingState, IndexingStatus, MediaKind};
+use crate::model::{IndexingState, IndexingStatus, MediaKind};
 use crate::paths;
 use crate::store::{RecordMeta, RecordSecret, RecordState, Store};
 use std::collections::HashSet;
@@ -26,6 +26,9 @@ const MAX_REPORTED_ERRORS: usize = 200;
 const WALK_CHECK_INTERVAL: usize = 64;
 
 /// Shared, observable indexing progress.
+///
+/// Cancellation lives on [`ScanHandle`], not here, so there is exactly one flag
+/// per run and no chance of two disagreeing.
 #[derive(Default)]
 pub struct Progress {
     pub status: Mutex<IndexingState>,
@@ -33,8 +36,6 @@ pub struct Progress {
     pub total: AtomicU64,
     pub current: Mutex<Option<PathBuf>>,
     started: Mutex<Option<Instant>>,
-    cancel: AtomicBool,
-    pause: AtomicBool,
 }
 
 impl Progress {
@@ -42,20 +43,34 @@ impl Progress {
         let mut s = self.status.lock().expect("progress lock").clone();
         s.processed = self.processed.load(Ordering::Relaxed);
         s.total = self.total.load(Ordering::Relaxed);
-        s.current_file = self.current.lock().expect("current lock").as_ref().map(|p| p.to_string_lossy().into_owned());
+        s.current_file = self
+            .current
+            .lock()
+            .expect("current lock")
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
         if let Some(t) = *self.started.lock().expect("started lock") {
             s.elapsed_seconds = t.elapsed().as_secs_f64();
             if s.elapsed_seconds > 0.0 {
-                s.files_per_second = (s.processed as f64 / s.elapsed_seconds * 100.0).round() / 100.0;
+                s.files_per_second =
+                    (s.processed as f64 / s.elapsed_seconds * 100.0).round() / 100.0;
             }
         }
         s
     }
 
-    fn push_error(&self, issue: FileIssue) {
+    /// Compose a user-facing line. The UI renders errors as plain strings, so
+    /// the remediation travels with the message rather than in a struct the UI
+    /// cannot render.
+    fn push_issue(&self, path: &std::path::Path, e: &HeftyError) {
+        let line = if path.as_os_str().is_empty() {
+            format!("{} ({})", e.message, e.action)
+        } else {
+            format!("{}: {} ({})", path.display(), e.message, e.action)
+        };
         let mut s = self.status.lock().expect("progress lock");
         if s.errors.len() < MAX_REPORTED_ERRORS {
-            s.errors.push(issue);
+            s.errors.push(line);
         }
     }
 
@@ -98,7 +113,10 @@ pub fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
             if name.starts_with('.') {
                 return false;
             }
-            !matches!(name.as_ref(), "node_modules" | "__pycache__" | ".Trash" | "Library")
+            !matches!(
+                name.as_ref(),
+                "node_modules" | "__pycache__" | ".Trash" | "Library"
+            )
         });
 
     for entry in walker {
@@ -107,7 +125,10 @@ pub fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
             continue;
         }
         let path = entry.path();
-        let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) else {
+        let Some(ext) = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        else {
             continue;
         };
         // Reject anything whose canonical form escaped the root, which a
@@ -188,20 +209,14 @@ pub fn index_file(
 
     let (visual, text_vector) = if opts.with_vectors {
         let visual = if kind == MediaKind::Photo {
-            match inference.embed_image(&canonical) {
-                Ok(v) => v,
-                Err(e) => return Err(e),
-            }
+            inference.embed_image(&canonical)?
         } else {
             None
         };
         let text_vector = if !extracted.text.trim().is_empty() {
             // Bound the embedded text so a huge document cannot dominate cost.
             let sample: String = extracted.text.chars().take(8_000).collect();
-            match inference.embed_document(&sample) {
-                Ok(v) => v,
-                Err(e) => return Err(e),
-            }
+            inference.embed_document(&sample)?
         } else {
             None
         };
@@ -219,6 +234,7 @@ pub fn index_file(
         height: extracted.height,
         timestamp_seconds: file_timestamp(&metadata),
         ocr: extracted.ocr,
+        warning: extracted.warning,
     };
     let meta = RecordMeta {
         kind,
@@ -232,7 +248,13 @@ pub fn index_file(
             .unwrap_or(0),
         folder_id: folder_id_for(root),
     };
-    store.upsert_record(&crate::store::record_id(&canonical), &meta, &secret, visual.as_deref(), text_vector.as_deref())
+    store.upsert_record(
+        &crate::store::record_id(&canonical),
+        &meta,
+        &secret,
+        visual.as_deref(),
+        text_vector.as_deref(),
+    )
 }
 
 fn folder_id_for(root: &Path) -> String {
@@ -302,7 +324,7 @@ pub fn spawn_scan(
 
     {
         let mut s = p.status.lock().expect("status lock");
-        s.status = IndexingStatus::Scanning;
+        s.status = IndexingStatus::Running;
         s.errors.clear();
         s.processed = 0;
     }
@@ -315,7 +337,11 @@ pub fn spawn_scan(
         })
         .expect("spawn index thread");
 
-    ScanHandle { progress, cancel, join: Some(join) }
+    ScanHandle {
+        progress,
+        cancel,
+        join: Some(join),
+    }
 }
 
 fn run_scan(
@@ -329,14 +355,8 @@ fn run_scan(
     let files = match collect_files(root) {
         Ok(f) => f,
         Err(e) => {
-            let mut s = progress.status.lock().expect("status lock");
-            s.status = IndexingStatus::Error;
-            s.errors.push(FileIssue {
-                path: root.to_string_lossy().into_owned(),
-                message: e.message,
-                action: e.action,
-                kind: e.kind.as_str().to_string(),
-            });
+            progress.status.lock().expect("status lock").status = IndexingStatus::Error;
+            progress.push_issue(root, &e);
             return;
         }
     };
@@ -361,13 +381,7 @@ fn run_scan(
             Err(e) => {
                 // One bad file must not stop the run.
                 progress.processed.fetch_add(1, Ordering::Relaxed);
-                let kind = e.kind;
-                progress.push_error(FileIssue {
-                    path: file.to_string_lossy().into_owned(),
-                    message: e.message,
-                    action: e.action,
-                    kind: kind.as_str().to_string(),
-                });
+                progress.push_issue(file, &e);
             }
         }
     }
@@ -375,26 +389,20 @@ fn run_scan(
     // Files that vanished since the last scan become Missing rather than
     // silently disappearing from the index.
     if let Err(e) = store.mark_missing(&present) {
-        progress.push_error(FileIssue {
-            path: root.to_string_lossy().into_owned(),
-            message: e.message,
-            action: e.action,
-            kind: e.kind.as_str().to_string(),
-        });
+        progress.push_issue(root, &e);
     }
 
     // Remove checkpoint rows for this folder; the pass completed.
     if let Err(e) = store.requeue_inflight() {
-        progress.push_error(FileIssue {
-            path: root.to_string_lossy().into_owned(),
-            message: e.message,
-            action: e.action,
-            kind: e.kind.as_str().to_string(),
-        });
+        progress.push_issue(root, &e);
     }
 
     let mut s = progress.status.lock().expect("status lock");
-    s.status = if s.errors.is_empty() { IndexingStatus::Idle } else { IndexingStatus::Error };
+    s.status = if s.errors.is_empty() {
+        IndexingStatus::Completed
+    } else {
+        IndexingStatus::Error
+    };
     drop(s);
     *progress.current.lock().expect("current lock") = None;
 }
@@ -415,7 +423,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lib = dir.path().join("library");
         fs::create_dir_all(&lib).unwrap();
-        fs::write(lib.join("invoice-4471.txt"), "ACME invoice 4471 total 129.50").unwrap();
+        fs::write(
+            lib.join("invoice-4471.txt"),
+            "ACME invoice 4471 total 129.50",
+        )
+        .unwrap();
         fs::write(lib.join("notes.md"), "groceries milk bread coffee").unwrap();
         fs::write(lib.join("ignored.xyz"), "not indexed").unwrap();
         fs::create_dir_all(lib.join(".hidden")).unwrap();
@@ -436,11 +448,17 @@ mod tests {
         let d = fixture();
         let lib = d.path().join("library");
         let files = collect_files(&lib).unwrap();
-        let names: Vec<String> = files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<String> = files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
         assert!(names.contains(&"invoice-4471.txt".to_string()));
         assert!(names.contains(&"notes.md".to_string()));
         assert!(!names.contains(&"ignored.xyz".to_string()));
-        assert!(!names.iter().any(|n| n == "secret.txt"), "hidden dirs must be skipped");
+        assert!(
+            !names.iter().any(|n| n == "secret.txt"),
+            "hidden dirs must be skipped"
+        );
     }
 
     #[test]
@@ -449,7 +467,9 @@ mod tests {
         let lib = d.path().join("library");
         let store = store_for(d.path());
         let inf = inference_for(d.path());
-        let opts = IndexOptions { with_vectors: false };
+        let opts = IndexOptions {
+            with_vectors: false,
+        };
 
         for f in collect_files(&lib).unwrap() {
             index_file(&store, &inf, &f, &lib, &opts).unwrap();
@@ -457,7 +477,9 @@ mod tests {
         let (records, quarantine) = store.load_all().unwrap();
         assert!(quarantine.is_empty());
         assert_eq!(records.len(), 2);
-        assert!(records.iter().any(|r| r.secret.text.contains("ACME invoice 4471")));
+        assert!(records
+            .iter()
+            .any(|r| r.secret.text.contains("ACME invoice 4471")));
     }
 
     #[test]
@@ -467,11 +489,19 @@ mod tests {
         let store = Arc::new(store_for(d.path()));
         let inf = Arc::new(inference_for(d.path()));
         let progress = Arc::new(Progress::default());
-        let handle = spawn_scan(store, inf, lib, progress.clone(), IndexOptions { with_vectors: false });
+        let handle = spawn_scan(
+            store,
+            inf,
+            lib,
+            progress.clone(),
+            IndexOptions {
+                with_vectors: false,
+            },
+        );
         handle.join();
 
         let s = progress.snapshot();
-        assert_eq!(s.status, IndexingStatus::Idle);
+        assert_eq!(s.status, IndexingStatus::Completed);
         assert_eq!(s.total, 2);
         assert_eq!(s.processed, 2);
         assert!(s.errors.is_empty());
@@ -487,13 +517,30 @@ mod tests {
         let store = Arc::new(store_for(d.path()));
         let inf = Arc::new(inference_for(d.path()));
         let progress = Arc::new(Progress::default());
-        spawn_scan(store, inf, lib, progress.clone(), IndexOptions { with_vectors: false }).join();
+        spawn_scan(
+            store,
+            inf,
+            lib,
+            progress.clone(),
+            IndexOptions {
+                with_vectors: false,
+            },
+        )
+        .join();
 
         let s = progress.snapshot();
         assert_eq!(s.total, 3);
         assert_eq!(s.processed, 3, "a failed file still counts as processed");
-        assert!(s.errors.iter().any(|e| e.path.ends_with("broken.pdf")), "error must name the file: {:?}", s.errors);
-        assert!(s.errors.iter().all(|e| !e.action.is_empty()), "every error needs a remediation");
+        assert!(
+            s.errors.iter().any(|e| e.contains("broken.pdf")),
+            "error must name the file: {:?}",
+            s.errors
+        );
+        assert!(
+            s.errors.iter().all(|e| e.ends_with(')')),
+            "every error line must carry a remediation: {:?}",
+            s.errors
+        );
     }
 
     #[test]
@@ -503,15 +550,36 @@ mod tests {
         let store = Arc::new(store_for(d.path()));
         let inf = Arc::new(inference_for(d.path()));
         let progress = Arc::new(Progress::default());
-        spawn_scan(store.clone(), inf.clone(), lib.clone(), progress.clone(), IndexOptions { with_vectors: false }).join();
+        spawn_scan(
+            store.clone(),
+            inf.clone(),
+            lib.clone(),
+            progress.clone(),
+            IndexOptions {
+                with_vectors: false,
+            },
+        )
+        .join();
         assert_eq!(store.folder_record_count(&folder_id_for(&lib)).unwrap(), 2);
 
         fs::remove_file(lib.join("notes.md")).unwrap();
         let progress2 = Arc::new(Progress::default());
-        spawn_scan(store.clone(), inf, lib, progress2, IndexOptions { with_vectors: false }).join();
+        spawn_scan(
+            store.clone(),
+            inf,
+            lib,
+            progress2,
+            IndexOptions {
+                with_vectors: false,
+            },
+        )
+        .join();
 
         let (records, _) = store.load_all().unwrap();
-        let deleted = records.iter().find(|r| r.secret.name == "notes.md").unwrap();
+        let deleted = records
+            .iter()
+            .find(|r| r.secret.name == "notes.md")
+            .unwrap();
         assert_eq!(deleted.meta.state, RecordState::Missing);
     }
 
@@ -522,8 +590,21 @@ mod tests {
         let target = lib.join("invoice-4471.txt");
         let before = fs::read(&target).unwrap();
         let store = store_for(d.path());
-        index_file(&store, &inference_for(d.path()), &target, &lib, &IndexOptions { with_vectors: false }).unwrap();
-        assert_eq!(fs::read(&target).unwrap(), before, "originals must be untouched");
+        index_file(
+            &store,
+            &inference_for(d.path()),
+            &target,
+            &lib,
+            &IndexOptions {
+                with_vectors: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            before,
+            "originals must be untouched"
+        );
     }
 
     #[test]
@@ -533,8 +614,16 @@ mod tests {
         let other = d.path().join("outside.txt");
         fs::write(&other, "secret").unwrap();
         let store = store_for(d.path());
-        let err = index_file(&store, &inference_for(d.path()), &other, &lib, &IndexOptions { with_vectors: false })
-            .unwrap_err();
+        let err = index_file(
+            &store,
+            &inference_for(d.path()),
+            &other,
+            &lib,
+            &IndexOptions {
+                with_vectors: false,
+            },
+        )
+        .unwrap_err();
         assert_eq!(err.kind, ErrorKind::Forbidden);
     }
 
@@ -547,7 +636,10 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, lib.join("escape.txt")).unwrap();
         let files = collect_files(&lib).unwrap();
-        assert!(!files.iter().any(|p| p.ends_with("escape.txt")), "symlink out of root must not be indexed");
+        assert!(
+            !files.iter().any(|p| p.ends_with("escape.txt")),
+            "symlink out of root must not be indexed"
+        );
     }
 
     #[test]
@@ -555,11 +647,22 @@ mod tests {
         let d = fixture();
         let lib = d.path().join("library");
         let store = store_for(d.path());
-        index_file(&store, &inference_for(d.path()), &lib.join("invoice-4471.txt"), &lib, &IndexOptions { with_vectors: false })
-            .unwrap();
+        index_file(
+            &store,
+            &inference_for(d.path()),
+            &lib.join("invoice-4471.txt"),
+            &lib,
+            &IndexOptions {
+                with_vectors: false,
+            },
+        )
+        .unwrap();
         let (records, _) = store.load_all().unwrap();
         assert!(records[0].visual.is_none());
-        assert!(records[0].text_vector.is_none(), "no models present, so no vector may be written");
+        assert!(
+            records[0].text_vector.is_none(),
+            "no models present, so no vector may be written"
+        );
     }
 
     #[test]
@@ -569,19 +672,20 @@ mod tests {
         p.processed.store(10, Ordering::Relaxed);
         let s = p.snapshot();
         assert!(s.elapsed_seconds >= 1.9);
-        assert!(s.files_per_second > 0.0, "rate must be computed from elapsed time");
+        assert!(
+            s.files_per_second > 0.0,
+            "rate must be computed from elapsed time"
+        );
     }
 
     #[test]
     fn error_list_is_capped() {
         let p = Progress::default();
         for i in 0..(MAX_REPORTED_ERRORS + 50) {
-            p.push_error(FileIssue {
-                path: format!("/x/{i}"),
-                message: "m".into(),
-                action: "a".into(),
-                kind: "io".into(),
-            });
+            p.push_issue(
+                std::path::Path::new(&format!("/x/{i}")),
+                &HeftyError::new(ErrorKind::Io, "m", "a"),
+            );
         }
         assert_eq!(p.snapshot().errors.len(), MAX_REPORTED_ERRORS);
         assert!(p.errors_truncated());

@@ -58,7 +58,11 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         app,
         "File",
         true,
-        &[&index_now, &PredefinedMenuItem::separator(app)?, &PredefinedMenuItem::close_window(app, None)?],
+        &[
+            &index_now,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
     )?;
     let edit_menu = Submenu::with_items(
         app,
@@ -75,7 +79,10 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         app,
         "Window",
         true,
-        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?],
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
     )?;
 
     Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &window_menu])
@@ -110,7 +117,12 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
         .on_tray_icon_event(|tray, event| {
             // Left click toggles the panel, matching the reference behaviour of
             // clicking the menubar item to summon search.
-            if let tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. } = event {
+            if let tauri::tray::TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
                 toggle(tray.app_handle());
             }
         })
@@ -140,10 +152,7 @@ fn install_shortcut<R: Runtime>(_app: &AppHandle<R>) {
         use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
         let app = _app.clone();
-        let shortcut = Shortcut::new(
-            Some(Modifiers::ALT),
-            Code::Space,
-        );
+        let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
 
         if app.global_shortcut().register(shortcut).is_err() {
             // Another application owns the combination. Say so rather than
@@ -154,12 +163,22 @@ fn install_shortcut<R: Runtime>(_app: &AppHandle<R>) {
             );
             return;
         }
-        let owned: HotKey = shortcut.into();
-        app.global_shortcut().on_shortcut(owned, move |app, _s, event| {
-            if event.state() == ShortcutState::Pressed {
-                toggle(app);
-            }
-        });
+        let owned: HotKey = shortcut;
+        // Registration of the handler can fail if the shortcut was just claimed
+        // elsewhere; the emit tells the UI rather than leaving a dead key.
+        let registered = app
+            .global_shortcut()
+            .on_shortcut(owned, move |app, _s, event| {
+                if event.state() == ShortcutState::Pressed {
+                    toggle(app);
+                }
+            });
+        if registered.is_err() {
+            let _ = app.emit(
+                EVENT_TOGGLE,
+                "The Option+Space handler could not be attached; use the menu bar icon instead.",
+            );
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -173,14 +192,19 @@ fn install_shortcut<R: Runtime>(_app: &AppHandle<R>) {
     }
 }
 
-/// Install per-window keyboard handling for Escape and Command+,.
+/// Handle a keyboard event forwarded from the webview.
 ///
-/// Tauri's window-level shortcut handler cannot intercept keys while the
-/// webview has focus on every platform, so the frontend forwards Escape and
-/// Command+, through the same events. Both paths converge here.
+/// Tauri's window-level shortcut handler cannot reliably intercept keys while
+/// the webview has focus on every platform, so the frontend forwards Escape and
+/// Command+, here. Both paths converge on the same behaviour.
 pub fn handle_window_event<R: Runtime>(window: &WebviewWindow<R>, event: &str) {
     match event {
-        "escape" => hide(window.app_handle()),
+        // Escape hides the panel.
+        "escape" => {
+            let _ = window.app_handle().emit(EVENT_ESCAPE, ());
+            hide(window.app_handle());
+        }
+        // Command+, opens settings.
         "settings" => {
             let _ = window.app_handle().emit(EVENT_SETTINGS, ());
             show_and_focus(window.app_handle());

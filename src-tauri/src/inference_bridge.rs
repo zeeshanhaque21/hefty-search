@@ -35,10 +35,14 @@ fn to_hefty_error(context: &str, e: InferenceError) -> HeftyError {
     let code = e.code();
     let kind = match code {
         // The model set is absent or unusable: the user must fetch it.
-        C::ModelsMissing | C::ChecksumMismatch | C::NotLoaded | C::ManifestInvalid => ErrorKind::Unavailable,
+        C::ModelsMissing | C::ChecksumMismatch | C::NotLoaded | C::ManifestInvalid => {
+            ErrorKind::Unavailable
+        }
         C::EmptyInput => ErrorKind::InvalidArgument,
         C::ImageTooLarge => ErrorKind::InvalidArgument,
-        C::ImageDecodeFailed | C::UnexpectedModelOutput | C::ModelUnreadable => ErrorKind::Extraction,
+        C::ImageDecodeFailed | C::UnexpectedModelOutput | C::ModelUnreadable => {
+            ErrorKind::Extraction
+        }
         C::DownloadFailed | C::Io => ErrorKind::Io,
         C::Runtime => ErrorKind::Internal,
     };
@@ -52,14 +56,22 @@ fn to_hefty_error(context: &str, e: InferenceError) -> HeftyError {
         ErrorKind::Extraction => {
             "Re-save the file so it is readable, then rescan this folder.".to_string()
         }
-        _ => "Retry. If it persists, re-run Prepare models to repair the local model set.".to_string(),
+        _ => "Retry. If it persists, re-run Prepare models to repair the local model set."
+            .to_string(),
     };
-    HeftyError::new(kind, format!("{context}: {}", shorten(&e.to_string())), action)
+    HeftyError::new(
+        kind,
+        format!("{context}: {}", shorten(&e.to_string())),
+        action,
+    )
 }
 
 impl InferenceBridge {
     pub fn new(model_root: PathBuf) -> Self {
-        Self { engine: Mutex::new(InferenceEngine::new(model_root.clone())), model_root }
+        Self {
+            engine: Mutex::new(InferenceEngine::new(model_root.clone())),
+            model_root,
+        }
     }
 
     pub fn model_root(&self) -> &Path {
@@ -74,7 +86,6 @@ impl InferenceBridge {
                 downloading: false,
                 progress: 0.0,
                 message: "The inference engine is unavailable. Restart Hefty Search.".to_string(),
-                models_missing: true,
             };
         };
         let s = engine.status();
@@ -83,8 +94,6 @@ impl InferenceBridge {
             downloading: s.downloading,
             progress: s.progress,
             message: shorten(&s.message),
-            // ready implies present, so a not-ready engine means models are absent.
-            models_missing: !s.ready,
         }
     }
 
@@ -97,7 +106,9 @@ impl InferenceBridge {
                 "Restart Hefty Search, then retry.",
             )
         })?;
-        engine.load().map_err(|e| to_hefty_error("Could not load the local models", e))
+        engine
+            .load()
+            .map_err(|e| to_hefty_error("Could not load the local models", e))
     }
 
     /// Download and verify every pinned model. Progress is reported via `on_progress`.
@@ -115,17 +126,26 @@ impl InferenceBridge {
 
     /// Embed document text into the text space.
     pub fn embed_document(&self, text: &str) -> Result<Option<Vec<f32>>> {
-        self.embed(|e| e.embed_document(text), "Could not embed the document text")
+        self.embed(
+            |e| e.embed_document(text),
+            "Could not embed the document text",
+        )
     }
 
     /// Embed a natural-language query into the visual space.
     pub fn embed_visual_query(&self, text: &str) -> Result<Option<Vec<f32>>> {
-        self.embed(|e| e.embed_visual_query(text), "Could not embed the visual query")
+        self.embed(
+            |e| e.embed_visual_query(text),
+            "Could not embed the visual query",
+        )
     }
 
     /// Embed a query into the document-text space.
     pub fn embed_text_query(&self, text: &str) -> Result<Option<Vec<f32>>> {
-        self.embed(|e| e.embed_text_query(text), "Could not embed the text query")
+        self.embed(
+            |e| e.embed_text_query(text),
+            "Could not embed the text query",
+        )
     }
 
     /// Run one embedding call, mapping "models absent" to `Ok(None)`.
@@ -201,10 +221,11 @@ impl InferenceBridge {
             None
         };
 
+        let semantic_ready = text.is_some() || visual.is_some();
         QueryPlan {
             visual,
             text,
-            semantic_ready: text.is_some() || visual.is_some(),
+            semantic_ready,
             warnings,
         }
     }
@@ -214,7 +235,10 @@ impl InferenceBridge {
 /// caller maps to the lexical path rather than to a hard error.
 fn is_unavailable(e: &InferenceError) -> bool {
     use hefty_inference::ErrorCode as C;
-    matches!(e.code(), C::ModelsMissing | C::ChecksumMismatch | C::NotLoaded | C::ManifestInvalid)
+    matches!(
+        e.code(),
+        C::ModelsMissing | C::ChecksumMismatch | C::NotLoaded | C::ManifestInvalid
+    )
 }
 
 #[cfg(test)]
@@ -234,7 +258,11 @@ mod tests {
     fn status_is_not_ready_without_models() {
         let s = bridge().status();
         assert!(!s.ready, "an empty model root must not report ready");
-        assert!(s.models_missing);
+        assert!(!s.ready);
+        assert!(
+            !s.message.is_empty(),
+            "an unready engine must explain itself"
+        );
         assert!(!s.downloading);
     }
 
@@ -242,7 +270,11 @@ mod tests {
     fn load_without_models_is_an_explicit_error_not_ok() {
         let err = bridge().load().unwrap_err();
         assert_eq!(err.kind, ErrorKind::Unavailable);
-        assert!(err.action.contains("Prepare models"), "action must be actionable: {}", err.action);
+        assert!(
+            err.action.contains("Prepare models"),
+            "action must be actionable: {}",
+            err.action
+        );
     }
 
     #[test]
@@ -263,17 +295,32 @@ mod tests {
     }
 
     #[test]
-    fn embedding_returns_none_rather_than_fabricating_a_vector() {
+    fn missing_models_yield_none_rather_than_a_fabricated_vector() {
         let b = bridge();
-        assert!(b.embed_image(Path::new("/nonexistent.png")).unwrap().is_none());
+        // Text and visual embedding with no models present returns None, which
+        // keeps the caller on the lexical path.
         assert!(b.embed_document("some text").unwrap().is_none());
         assert!(b.embed_text_query("query").unwrap().is_none());
     }
 
     #[test]
+    fn a_non_image_input_is_an_explicit_error_not_a_silent_none() {
+        let b = bridge();
+        // A caller error must stay visible rather than being folded into the
+        // lexical fallback, or a broken file would look like a missing model.
+        let err = b.embed_image(Path::new("/nonexistent.png")).unwrap_err();
+        assert_ne!(err.kind, ErrorKind::Unavailable);
+        assert!(!err.action.is_empty());
+    }
+
+    #[test]
     fn model_root_is_reported() {
         let b = bridge();
-        assert!(b.model_root().is_absolute() || b.model_root().exists() || b.model_root().as_os_str().len() > 0);
+        assert!(
+            b.model_root().is_absolute()
+                || b.model_root().exists()
+                || !b.model_root().as_os_str().is_empty()
+        );
     }
 
     #[test]

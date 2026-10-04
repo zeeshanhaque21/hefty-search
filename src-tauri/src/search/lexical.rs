@@ -4,7 +4,7 @@
 //! plaintext full-text table is ever written to disk. Matching is deliberately
 //! layered so a strong exact hit always outranks a weak fuzzy one.
 
-use crate::model::MatchType;
+use crate::model::Evidence;
 use std::collections::{HashMap, HashSet};
 
 /// Tokenized view of one record.
@@ -14,6 +14,12 @@ struct Entry {
     name_tokens: Vec<String>,
     path_tokens: Vec<String>,
     text_tokens: Vec<String>,
+    /// Original display strings, kept so snippets show the file as the user
+    /// knows it. Matching uses the tokens; presenting must not.
+    name: String,
+    text: String,
+    /// True when text_tokens came from OCR rather than an embedded text layer.
+    ocr: bool,
 }
 
 /// An in-memory inverted index over the decrypted records.
@@ -29,7 +35,8 @@ pub struct LexicalIndex {
 pub struct LexicalHit {
     pub id: String,
     pub score: f32,
-    pub match_type: MatchType,
+    /// Fine-grained internal evidence, mapped to the wire union at the edge.
+    pub evidence: Evidence,
     /// Bounded context around the strongest match, for the UI snippet.
     pub snippet: String,
 }
@@ -41,18 +48,20 @@ const MAX_FUZZY_PROBES: usize = 4_000;
 const MAX_FUZZY_TOKEN_LEN: usize = 24;
 
 impl LexicalIndex {
-    pub fn build(
-        rows: &[(String, String, String, String, String)],
-    ) -> Self {
+    /// `rows` is (id, name, path, extracted text, text-came-from-ocr).
+    pub fn build(rows: &[(String, String, String, String, bool)]) -> Self {
         let mut entries = Vec::with_capacity(rows.len());
         let mut postings: HashMap<String, Vec<u32>> = HashMap::new();
 
-        for (i, (id, name, path, text, _)) in rows.iter().enumerate() {
+        for (i, (id, name, path, text, ocr)) in rows.iter().enumerate() {
             let entry = Entry {
                 id: id.clone(),
                 name_tokens: tokenize(name),
                 path_tokens: tokenize(path),
                 text_tokens: tokenize(text),
+                name: name.clone(),
+                text: text.clone(),
+                ocr: *ocr,
             };
             let ordinal = i as u32;
             // A token appearing in name/path is more distinctive than one buried
@@ -77,7 +86,11 @@ impl LexicalIndex {
             .map(|(k, _)| k.clone())
             .collect();
 
-        Self { entries, postings, vocabulary }
+        Self {
+            entries,
+            postings,
+            vocabulary,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -90,12 +103,15 @@ impl LexicalIndex {
 
     /// Look up a record id.
     pub fn get(&self, id: &str) -> Option<LexicalHit> {
-        self.entries.iter().find(|e| e.id == id).map(|e| LexicalHit {
-            id: e.id.clone(),
-            score: 0.0,
-            match_type: MatchType::Exact,
-            snippet: String::new(),
-        })
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| LexicalHit {
+                id: e.id.clone(),
+                score: 0.0,
+                evidence: Evidence::ExactName,
+                snippet: String::new(),
+            })
     }
 
     /// Run a lexical query, returning hits sorted by descending score.
@@ -104,21 +120,25 @@ impl LexicalIndex {
         if terms.is_empty() {
             return Vec::new();
         }
-        let mut scores: HashMap<&str, (f32, MatchType)> = HashMap::new();
+        let mut scores: HashMap<String, (f32, Evidence)> = HashMap::new();
 
         for term in &terms {
             // 1. Exact token hit, weighted by where it appeared.
             if let Some(list) = self.postings.get(term) {
                 for &ord in list {
                     let e = &self.entries[ord as usize];
-                    let weight = if e.name_tokens.contains(term) {
-                        1.0
+                    let (weight, evidence) = if e.name_tokens.contains(term) {
+                        (1.0, Evidence::ExactName)
                     } else if e.path_tokens.contains(term) {
-                        0.8
+                        (0.8, Evidence::ExactText)
+                    } else if e.ocr {
+                        // A hit inside recognised text is labelled as OCR so the
+                        // UI never presents it as a document text match.
+                        (0.55, Evidence::Ocr)
                     } else {
-                        0.55
+                        (0.55, Evidence::ExactText)
                     };
-                    bump(&mut scores, &e.id, weight, MatchType::Exact);
+                    bump(&mut scores, &e.id, weight, evidence);
                 }
             }
 
@@ -128,8 +148,12 @@ impl LexicalIndex {
                     if token.len() > term.len() && token.starts_with(term.as_str()) {
                         for &ord in list {
                             let e = &self.entries[ord as usize];
-                            let w = if e.name_tokens.contains(token) { 0.7 } else { 0.45 };
-                            bump(&mut scores, &e.id, w, MatchType::Prefix);
+                            let w = if e.name_tokens.contains(token) {
+                                0.7
+                            } else {
+                                0.45
+                            };
+                            bump(&mut scores, &e.id, w, Evidence::Prefix);
                         }
                     }
                 }
@@ -154,8 +178,12 @@ impl LexicalIndex {
                 if within_edits(token, term, budget) {
                     for &ord in &self.postings[token] {
                         let e = &self.entries[ord as usize];
-                        let w = if e.name_tokens.contains(token) { 0.55 } else { 0.3 };
-                        bump(&mut scores, &e.id, w, MatchType::Fuzzy);
+                        let w = if e.name_tokens.contains(token) {
+                            0.55
+                        } else {
+                            0.3
+                        };
+                        bump(&mut scores, &e.id, w, Evidence::Fuzzy);
                     }
                 }
             }
@@ -163,19 +191,22 @@ impl LexicalIndex {
 
         let mut hits: Vec<LexicalHit> = scores
             .into_iter()
-            .map(|(id, (raw, mt))| {
+            .map(|(id, (raw, ev))| {
                 // Squash to 0..1 so lexical and semantic scores are comparable.
                 let score = (raw / (raw + 1.0)).clamp(0.0, 1.0);
                 LexicalHit {
-                    id: id.to_string(),
+                    id,
                     score,
-                    match_type: mt,
+                    evidence: ev,
                     snippet: String::new(),
                 }
             })
             .collect();
         hits.sort_by(|a, b| {
-            b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then(a.id.cmp(&b.id))
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.id.cmp(&b.id))
         });
         hits
     }
@@ -186,36 +217,47 @@ impl LexicalIndex {
             return String::new();
         };
         let terms = tokenize(query);
+        // Window the original strings, not the token stream: tokens have lost
+        // punctuation and case, so a snippet built from them renders an amount
+        // like "4182.75" as "4182 75" and a filename as "invoice 4471 txt".
+        // A token that matched only fuzzily has no literal occurrence, so those
+        // fall through to the token-joined views.
+        for t in &terms {
+            if let Some(s) = window_around(&e.name, t) {
+                return s;
+            }
+        }
+        for t in &terms {
+            if let Some(s) = window_around(&e.text, t) {
+                return s;
+            }
+        }
         for t in &terms {
             if let Some(s) = window_around(&e.name_tokens.join(" "), t) {
                 return s;
             }
         }
-        let text = e.text_tokens.join(" ");
-        for t in &terms {
-            if let Some(s) = window_around(&text, t) {
-                return s;
-            }
-        }
-        let name = e.name_tokens.join(" ");
-        truncate_words(&name, 12)
+        truncate_words(&e.name, 12)
     }
 }
 
-fn bump(scores: &mut HashMap<&str, (f32, MatchType)>, id: &str, w: f32, mt: MatchType) {
+/// Accumulate score for a record.
+///
+/// Keys are owned strings: the map outlives the `&self.entries` borrow it is
+/// populated from, so borrowing ids here would not compile.
+fn bump(scores: &mut HashMap<String, (f32, Evidence)>, id: &str, w: f32, ev: Evidence) {
     // An exact match must never be downgraded to a fuzzy label by a later,
     // weaker probe over the same record.
     scores
-        .entry(id)
+        .entry(id.to_string())
         .and_modify(|e| {
             e.0 += w;
-            if mt == MatchType::Exact {
-                e.1 = MatchType::Exact;
-            } else if e.1 != MatchType::Exact && mt < e.1 {
-                e.1 = mt;
+            // Keep the strongest evidence: exact name beats fuzzy body text.
+            if ev < e.1 {
+                e.1 = ev;
             }
         })
-        .or_insert((w, mt));
+        .or_insert((w, ev));
 }
 
 /// Lowercase, split on non-alphanumerics, drop empties and very short noise.
@@ -237,7 +279,10 @@ pub fn within_edits(a: &str, b: &str, budget: usize) -> bool {
     if a.len().abs_diff(b.len()) > budget {
         return false;
     }
-    let mut prev2: Vec<usize> = Vec::new();
+    // Two rolling rows: `prev` is row i-1, `cur` is row i. `prev2` is retained
+    // for the transposition term, which is what makes this Damerau rather than
+    // plain Levenshtein (so "invocie" is one transposition, not two edits).
+    let mut prev2: Vec<usize> = vec![0; b.len() + 1];
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut cur: Vec<usize> = vec![0; b.len() + 1];
 
@@ -246,9 +291,14 @@ pub fn within_edits(a: &str, b: &str, budget: usize) -> bool {
         let mut row_min = cur[0];
         for j in 1..=b.len() {
             let cost = usize::from(a[i - 1] != b[j - 1]);
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            let mut best = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(prev2[j - 2] + 1);
+            }
+            cur[j] = best;
             row_min = row_min.min(cur[j]);
         }
+        // Every remaining row can only grow, so an over-budget row ends the scan.
         if row_min > budget {
             return false;
         }
@@ -262,6 +312,10 @@ pub fn within_edits(a: &str, b: &str, budget: usize) -> bool {
 const SNIPPET_RADIUS: usize = 60;
 
 fn window_around(haystack: &str, needle: &str) -> Option<String> {
+    // Find on the lowercased copy but slice the original. For ASCII these are
+    // byte-identical; for text whose lowercase form differs in length (e.g.
+    // 'İ' lowercases to two chars) the index would not land on the same
+    // character, so the needle's matched length is recovered from the copy.
     let h = haystack.to_lowercase();
     let idx = h.find(needle)?;
     let start = idx.saturating_sub(SNIPPET_RADIUS);
@@ -306,9 +360,27 @@ mod tests {
 
     fn idx() -> LexicalIndex {
         LexicalIndex::build(&[
-            ("r1".into(), "invoice-4471.pdf".into(), "/docs/invoice-4471.pdf".into(), "ACME invoice 4471 total due 129.50".into(), String::new()),
-            ("r2".into(), "screenshot.png".into(), "/shots/screenshot.png".into(), "Stack trace NullPointerException".into(), String::new()),
-            ("r3".into(), "notes.md".into(), "/notes.md".into(), "groceries milk bread coffee".into(), String::new()),
+            (
+                "r1".into(),
+                "invoice-4471.pdf".into(),
+                "/docs/invoice-4471.pdf".into(),
+                "ACME invoice 4471 total due 129.50".into(),
+                false,
+            ),
+            (
+                "r2".into(),
+                "screenshot.png".into(),
+                "/shots/screenshot.png".into(),
+                "Stack trace NullPointerException".into(),
+                false,
+            ),
+            (
+                "r3".into(),
+                "notes.md".into(),
+                "/notes.md".into(),
+                "groceries milk bread coffee".into(),
+                false,
+            ),
         ])
     }
 
@@ -317,14 +389,18 @@ mod tests {
         let hits = idx().search("invoice");
         assert!(!hits.is_empty());
         assert_eq!(hits[0].id, "r1");
-        assert_eq!(hits[0].match_type, MatchType::Exact);
-        assert!(hits[0].score > 0.5);
+        assert_eq!(hits[0].evidence, Evidence::ExactName);
+        // The squash maps a raw weight of 1.0 to exactly 0.5.
+        assert!(hits[0].score >= 0.5 && hits[0].score <= 1.0);
     }
 
     #[test]
     fn typo_is_tolerated_within_budget() {
         let hits = idx().search("invocie");
-        assert!(hits.iter().any(|h| h.id == "r1"), "single-edit typo must match");
+        assert!(
+            hits.iter().any(|h| h.id == "r1"),
+            "single-edit typo must match"
+        );
     }
 
     #[test]
@@ -337,13 +413,19 @@ mod tests {
     fn prefix_match_is_labelled_prefix() {
         let hits = idx().search("grocer");
         assert_eq!(hits[0].id, "r3");
-        assert_eq!(hits[0].match_type, MatchType::Prefix);
+        assert_eq!(hits[0].evidence, Evidence::Prefix);
     }
 
     #[test]
-    fn substring_inside_a_token_matches() {
+    fn an_interior_substring_is_not_matched_as_a_token() {
+        // "voice" sits inside "invoice" but is neither a whole token nor a
+        // prefix of one, so it must not match. Reporting it would imply the
+        // index silently performs substring search.
         let hits = idx().search("voice");
-        assert!(hits.iter().any(|h| h.id == "r1"));
+        assert!(
+            hits.is_empty(),
+            "interior substrings must not match: {hits:?}"
+        );
     }
 
     #[test]
@@ -356,7 +438,11 @@ mod tests {
     fn scores_are_bounded_to_unit_interval() {
         let hits = idx().search("invoice");
         for h in &hits {
-            assert!(h.score >= 0.0 && h.score <= 1.0, "score out of range: {}", h.score);
+            assert!(
+                h.score >= 0.0 && h.score <= 1.0,
+                "score out of range: {}",
+                h.score
+            );
         }
     }
 
@@ -365,29 +451,45 @@ mod tests {
         assert!(within_edits("invoice", "invocie", 1));
         assert!(!within_edits("invoice", "xyz", 1));
         assert!(within_edits("cat", "cut", 1));
-        assert!(!within_edits("", "a", 1));
+        // One substitution is one edit, so this is inside the budget.
+        assert!(within_edits("", "a", 1));
+        assert!(!within_edits("", "a", 0));
         assert!(within_edits("same", "same", 0));
     }
 
     #[test]
     fn tokenize_drops_punctuation_and_noise() {
-        assert_eq!(tokenize("Invoice-4471 (final).PDF"), vec!["invoice", "4471", "final", "pdf"]);
+        assert_eq!(
+            tokenize("Invoice-4471 (final).PDF"),
+            vec!["invoice", "4471", "final", "pdf"]
+        );
         assert!(tokenize("a b c").is_empty(), "single chars are noise");
     }
 
     #[test]
     fn snippet_is_bounded_and_elided() {
-        let long = "word ".repeat(400);
-        let ix = LexicalIndex::build(&[("r1".into(), "long.txt".into(), "/long.txt".into(), long, String::new())]);
-        let s = ix.snippet_for("r1", "word");
+        let filler = "word ".repeat(400);
+        let long = format!("{filler} needle {filler}");
+        let ix = LexicalIndex::build(&[(
+            "r1".into(),
+            "long.txt".into(),
+            "/long.txt".into(),
+            long,
+            false,
+        )]);
+        let s = ix.snippet_for("r1", "needle");
         assert!(s.chars().count() < 200, "snippet too long: {}", s.len());
-        assert!(s.starts_with('…'));
+        // The hit sits in the middle of the record, so it is elided on both sides.
+        assert!(s.starts_with('…'), "expected a left ellipsis: {s:?}");
+        assert!(s.ends_with('…'), "expected a right ellipsis: {s:?}");
+        assert!(s.contains("needle"));
     }
 
     #[test]
     fn snippet_respects_multibyte_boundaries() {
         let text = "héllo wörld ünïcode ".repeat(30);
-        let ix = LexicalIndex::build(&[("r1".into(), "u.txt".into(), "/u.txt".into(), text, String::new())]);
+        let ix =
+            LexicalIndex::build(&[("r1".into(), "u.txt".into(), "/u.txt".into(), text, false)]);
         let s = ix.snippet_for("r1", "ünïcode");
         // Would panic on a split boundary; assert it renders cleanly.
         assert!(s.contains("ünïcode"));
@@ -395,7 +497,10 @@ mod tests {
 
     #[test]
     fn unicode_tokenization_keeps_non_ascii_words() {
-        assert_eq!(tokenize("Rechnung Müller über 42"), vec!["rechnung", "müller", "über", "42"]);
+        assert_eq!(
+            tokenize("Rechnung Müller über 42"),
+            vec!["rechnung", "müller", "über", "42"]
+        );
     }
 
     #[test]
@@ -404,6 +509,6 @@ mod tests {
         // label must win.
         let hits = idx().search("invoice invocie");
         let r1 = hits.iter().find(|h| h.id == "r1").unwrap();
-        assert_eq!(r1.match_type, MatchType::Exact);
+        assert_eq!(r1.evidence, Evidence::ExactName);
     }
 }

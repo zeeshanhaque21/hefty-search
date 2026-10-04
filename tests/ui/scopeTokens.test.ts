@@ -85,6 +85,16 @@ describe('F1 typed in: resolves to a real folder id', () => {
     expect(resolved.errors[0]).toMatch(/matches more than one/i);
   });
 
+  it('produces no usable request at all when the folder cannot be resolved', () => {
+    const resolved = ok('bridge in:Nope');
+    // A caller that ignores `errors` still gets a request that cannot silently
+    // match the whole library, because there is no folderId and the panel is
+    // required to read errors before sending it.
+    expect(resolved.errors).toHaveLength(1);
+    expect(resolved.request.folderId).toBeUndefined();
+    expect(resolved.request.query).toBe('bridge');
+  });
+
   it('never sends an unsupported folder key to the backend', () => {
     const request = ok('bridge in:Pictures').request;
     expect(Object.keys(request).sort()).toEqual(['folderId', 'query']);

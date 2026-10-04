@@ -16,13 +16,19 @@ pub fn extract_plain(path: &Path) -> Result<Extracted> {
     } else {
         raw
     };
-    Ok(Extracted { text, ..Default::default() })
+    Ok(Extracted {
+        text,
+        ..Default::default()
+    })
 }
 
 /// Minimal RTF to text. Strips control words, keeps the printable runs.
 pub fn extract_rtf(path: &Path) -> Result<Extracted> {
     let src = read_text_bounded(path, MAX_TEXT_BYTES)?;
-    Ok(Extracted { text: rtf_to_text(&src), ..Default::default() })
+    Ok(Extracted {
+        text: rtf_to_text(&src),
+        ..Default::default()
+    })
 }
 
 pub fn rtf_to_text(src: &str) -> String {
@@ -36,7 +42,9 @@ pub fn rtf_to_text(src: &str) -> String {
         match c {
             '{' => {
                 brace_depth += 1;
-                skipping_dest = false;
+                // Entering a group must NOT clear the destination flag: the
+                // contents of \fonttbl live in their own nested group, and
+                // clearing here would let font names leak into the text.
             }
             '}' => {
                 brace_depth = brace_depth.saturating_sub(1);
@@ -67,8 +75,9 @@ pub fn rtf_to_text(src: &str) -> String {
                     }
                 }
                 match word.as_str() {
-                    "fonttbl" | "colortbl" | "stylesheet" | "info" | "pict" | "object" | "themedata"
-                    | "colorschememapping" | "datastore" | "listtable" | "rsidtbl" => skipping_dest = true,
+                    "fonttbl" | "colortbl" | "stylesheet" | "info" | "pict" | "object"
+                    | "themedata" | "colorschememapping" | "datastore" | "listtable"
+                    | "rsidtbl" => skipping_dest = true,
                     // \par, \line, \row, \cell become whitespace so words do not fuse.
                     "par" | "line" | "row" | "cell" | "tab" | "sect" | "page" => {
                         if !out.ends_with(char::is_whitespace) {
@@ -78,7 +87,7 @@ pub fn rtf_to_text(src: &str) -> String {
                     "u" => {
                         // \uN unicode escape: approximate with the replacement char.
                         // Full mapping needs a codepage table; this keeps words separated.
-                        if let Ok(n) = i32::from_str_radix(&arg, 10) {
+                        if let Ok(n) = arg.parse::<i32>() {
                             if n > 0 {
                                 if let Some(ch) = char::from_u32(n as u32) {
                                     out.push(ch);
@@ -175,9 +184,9 @@ fn decode_entities(src: &str) -> String {
             "quot" => Some('"'),
             "apos" | "#39" => Some('\''),
             "nbsp" => Some(' '),
-            e if e.starts_with("#x") || e.starts_with("#X") => {
-                u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32)
-            }
+            e if e.starts_with("#x") || e.starts_with("#X") => u32::from_str_radix(&e[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
             e if e.starts_with('#') => e[1..].parse::<u32>().ok().and_then(char::from_u32),
             _ => None,
         };
@@ -232,7 +241,10 @@ pub fn extract_pdf(path: &Path) -> Result<Extracted> {
                     ..Default::default()
                 })
             } else {
-                Ok(Extracted { text: normalized, ..Default::default() })
+                Ok(Extracted {
+                    text: normalized,
+                    ..Default::default()
+                })
             }
         }
         Err(e) => {
@@ -260,7 +272,11 @@ pub fn extract_pdf(path: &Path) -> Result<Extracted> {
 }
 
 fn first_line(s: &str) -> String {
-    s.lines().find(|l| !l.trim().is_empty()).unwrap_or("unknown error").trim().to_string()
+    s.lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("unknown error")
+        .trim()
+        .to_string()
 }
 
 fn looks_like_encrypted_pdf(bytes: &[u8]) -> bool {

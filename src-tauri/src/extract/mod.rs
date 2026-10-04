@@ -103,7 +103,8 @@ pub fn read_text_bounded(path: &Path, max: usize) -> Result<String> {
 /// caller asks for it. Files above the cap are an explicit error, not a silent
 /// partial read, so callers must handle it deliberately.
 pub fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
-    let meta = std::fs::metadata(path).map_err(|e| HeftyError::io("Could not stat the file", path, &e))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| HeftyError::io("Could not stat the file", path, &e))?;
     if meta.len() > max {
         return Err(HeftyError::new(
             ErrorKind::Extraction,
@@ -112,7 +113,8 @@ pub fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
         )
         .with_path(path));
     }
-    let bytes = std::fs::read(path).map_err(|e| HeftyError::io("Could not read the file", path, &e))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| HeftyError::io("Could not read the file", path, &e))?;
     if bytes.len() as u64 > max {
         return Err(HeftyError::new(
             ErrorKind::Extraction,

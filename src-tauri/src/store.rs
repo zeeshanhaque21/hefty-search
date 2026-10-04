@@ -58,7 +58,17 @@ pub struct RecordSecret {
     pub timestamp_seconds: Option<f64>,
     /// Whether the text came from OCR, so the UI can label it.
     pub ocr: bool,
+    /// Non-fatal per-file note: a bounded extraction, a skipped cloud
+    /// placeholder, or an unavailable OCR backend. Never fatal on its own.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
+
+/// A decrypted record as the command layer consumes it.
+pub type StoredRecordLite = LoadedRecord;
+
+/// Decrypted folders plus one message per row that failed its integrity check.
+pub type FolderListing = (Vec<(String, PathBuf)>, Vec<String>);
 
 /// Fully decrypted record plus vectors, as held in memory.
 #[derive(Debug, Clone)]
@@ -122,8 +132,12 @@ pub fn now_unix() -> i64 {
 }
 
 fn enc_err(e: serde_json::Error) -> HeftyError {
-    HeftyError::new(ErrorKind::Internal, "Could not encode index data", "Report this as a bug.")
-        .with_detail(e.to_string())
+    HeftyError::new(
+        ErrorKind::Internal,
+        "Could not encode index data",
+        "Report this as a bug.",
+    )
+    .with_detail(e.to_string())
 }
 
 pub struct Store {
@@ -139,21 +153,27 @@ impl Store {
             std::fs::create_dir_all(parent).map_err(|e| {
                 HeftyError::new(
                     ErrorKind::Io,
-                    format!("Could not create the index folder: {}", crate::error::ErrorKindMessage::kind_message(&e)),
+                    format!(
+                        "Could not create the index folder: {}",
+                        crate::error::ErrorKindMessage::kind_message(&e)
+                    ),
                     "Check that the location is writable, then retry.",
                 )
                 .with_path(parent)
                 .with_detail(e.to_string())
             })?;
         }
-        let conn =
-            Connection::open(path).map_err(|e| HeftyError::storage("Could not open the index", e))?;
+        let conn = Connection::open(path)
+            .map_err(|e| HeftyError::storage("Could not open the index", e))?;
         // WAL keeps a crash mid-write from corrupting committed rows.
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL").ok();
         conn.pragma_update(None, "foreign_keys", "ON").ok();
         migrate(&conn)?;
-        Ok(Self { conn: Mutex::new(conn), key })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            key,
+        })
     }
 
     fn with_conn<R>(&self, f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
@@ -181,11 +201,20 @@ impl Store {
         let owned = path.to_path_buf();
         self.with_conn(move |conn| {
             let counter = next_counter_in(conn)?;
-            let sealed = crypto::seal(&key, counter, &format!("folder:{id}"), &owned.to_string_lossy().as_ref())?;
+            let sealed = crypto::seal(
+                &key,
+                counter,
+                &format!("folder:{id}"),
+                &owned.to_string_lossy().as_ref(),
+            )?;
             conn.execute(
                 "INSERT INTO folders(id,path_enc,created_unix) VALUES(?1,?2,?3)
                  ON CONFLICT(id) DO UPDATE SET path_enc=excluded.path_enc",
-                params![id, serde_json::to_string(&sealed).map_err(enc_err)?, now_unix()],
+                params![
+                    id,
+                    serde_json::to_string(&sealed).map_err(enc_err)?,
+                    now_unix()
+                ],
             )
             .map_err(|e| HeftyError::storage("Could not record the folder", e))?;
             Ok(())
@@ -204,12 +233,51 @@ impl Store {
                 .map_err(|e| HeftyError::storage("Could not list folders", e))?;
             let mut out = Vec::new();
             for row in rows {
-                let (id, enc) = row.map_err(|e| HeftyError::storage("Could not read a folder", e))?;
+                let (id, enc) =
+                    row.map_err(|e| HeftyError::storage("Could not read a folder", e))?;
                 let sealed: Sealed = serde_json::from_str(&enc).map_err(enc_err)?;
                 let path: String = crypto::open(&key, &format!("folder:{id}"), &sealed)?;
                 out.push((id, PathBuf::from(path)));
             }
             Ok(out)
+        })
+    }
+
+    /// Folders for display, tolerant of a row that cannot be decrypted.
+    ///
+    /// `folders` aborts the whole listing when one row fails authentication,
+    /// which is correct for path resolution but wrong for the folder list: a
+    /// single unreadable row must not make the app unreadable. Each failure is
+    /// returned alongside the good rows so the caller can surface it.
+    pub fn folders_reporting(&self) -> Result<FolderListing> {
+        let key = self.key.clone();
+        self.with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT id, path_enc FROM folders ORDER BY created_unix")
+                .map_err(|e| HeftyError::storage("Could not list folders", e))?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| HeftyError::storage("Could not list folders", e))?;
+            let mut out = Vec::new();
+            let mut failed = Vec::new();
+            for row in rows {
+                let (id, enc) = row.map_err(|e| HeftyError::storage("Could not read a folder", e))?;
+                let sealed: Sealed = match serde_json::from_str(&enc) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        failed.push(format!("Folder {id} failed its integrity check: {}.", e));
+                        continue;
+                    }
+                };
+                match crypto::open::<String>(&key, &format!("folder:{id}"), &sealed) {
+                    Ok(path) => out.push((id, PathBuf::from(path))),
+                    Err(e) => failed.push(format!(
+                        "Folder {id} failed its integrity check: {}. Run Rebuild index to re-add it.",
+                        e.message
+                    )),
+                }
+            }
+            Ok((out, failed))
         })
     }
 
@@ -304,13 +372,17 @@ impl Store {
                     .map(|v| v.len())
                     .unwrap_or(0) as i64;
                 let vc = next_counter_in(conn)?;
+                // `seal` returns a Result, so transpose it: the column must hold
+                // the sealed value itself, never a wrapper around it.
                 let v_sealed = visual
                     .as_ref()
-                    .map(|v| crypto::seal(&key, vc, &format!("vector:visual:{id}"), v));
+                    .map(|v| crypto::seal(&key, vc, &format!("vector:visual:{id}"), v))
+                    .transpose()?;
                 let tc = next_counter_in(conn)?;
                 let t_sealed = text_vector
                     .as_ref()
-                    .map(|v| crypto::seal(&key, tc, &format!("vector:text:{id}"), v));
+                    .map(|v| crypto::seal(&key, tc, &format!("vector:text:{id}"), v))
+                    .transpose()?;
                 tx.execute(
                     "INSERT INTO vectors(record_id,visual_enc,text_enc,dim) VALUES(?1,?2,?3,?4)
                      ON CONFLICT(record_id) DO UPDATE SET visual_enc=excluded.visual_enc,
@@ -543,8 +615,10 @@ impl Store {
     /// Number of jobs left in any non-terminal state. Used for startup recovery.
     pub fn pending_job_count(&self) -> Result<i64> {
         self.with_conn(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM jobs WHERE state IN (0,1)", [], |r| r.get(0))
-                .map_err(|e| HeftyError::storage("Could not count pending jobs", e))
+            conn.query_row("SELECT COUNT(*) FROM jobs WHERE state IN (0,1)", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| HeftyError::storage("Could not count pending jobs", e))
         })
     }
 
@@ -552,7 +626,10 @@ impl Store {
     pub fn requeue_inflight(&self) -> Result<u64> {
         self.with_conn(|conn| {
             let n = conn
-                .execute("UPDATE jobs SET state=0, updated_unix=?1 WHERE state=1", params![now_unix()])
+                .execute(
+                    "UPDATE jobs SET state=0, updated_unix=?1 WHERE state=1",
+                    params![now_unix()],
+                )
                 .map_err(|e| HeftyError::storage("Could not requeue jobs", e))?;
             Ok(n as u64)
         })
@@ -587,7 +664,11 @@ fn mark_quarantined_in(conn: &Connection, id: &str) -> Result<()> {
 
 fn next_counter_in(conn: &Connection) -> Result<u64> {
     let current: i64 = conn
-        .query_row("SELECT value FROM meta WHERE key='nonce_counter'", [], |r| r.get(0))
+        .query_row(
+            "SELECT value FROM meta WHERE key='nonce_counter'",
+            [],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(|e| HeftyError::storage("Could not read the nonce counter", e))?
         .and_then(|v: String| v.parse().ok())
@@ -671,6 +752,7 @@ mod tests {
             height: None,
             timestamp_seconds: None,
             ocr: false,
+            warning: None,
         }
     }
 
@@ -690,7 +772,8 @@ mod tests {
         {
             let s = test_store(dir.path());
             s.add_folder("f1", dir.path()).unwrap();
-            s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
+            s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None)
+                .unwrap();
         }
         let s2 = test_store(dir.path());
         let (records, q) = s2.load_all().unwrap();
@@ -705,7 +788,14 @@ mod tests {
     fn plaintext_columns_never_contain_the_path_or_text() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
-        s.upsert_record("r1", &meta(), &secret("/Users/someone/secret.txt"), None, None).unwrap();
+        s.upsert_record(
+            "r1",
+            &meta(),
+            &secret("/Users/someone/secret.txt"),
+            None,
+            None,
+        )
+        .unwrap();
         drop(s);
         // WAL may still hold recent pages, so scan the whole directory.
         let mut all = Vec::new();
@@ -718,15 +808,22 @@ mod tests {
             }
         }
         let text = String::from_utf8_lossy(&all);
-        assert!(!text.contains("someone"), "path leaked into a plaintext column");
-        assert!(!text.contains("invoice total"), "content leaked into a plaintext column");
+        assert!(
+            !text.contains("someone"),
+            "path leaked into a plaintext column"
+        );
+        assert!(
+            !text.contains("invoice total"),
+            "content leaked into a plaintext column"
+        );
     }
 
     #[test]
     fn a_row_that_fails_authentication_is_quarantined_not_returned_empty() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
-        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
+        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None)
+            .unwrap();
         // Simulate on-disk corruption by rewriting the ciphertext with one from
         // a different record id, which fails the authenticated context binding.
         {
@@ -734,11 +831,19 @@ mod tests {
             let other = s.key.clone();
             let _ = other;
             let enc: String = conn
-                .query_row("SELECT secret_enc FROM records WHERE id='r1'", [], |r| r.get(0))
+                .query_row("SELECT secret_enc FROM records WHERE id='r1'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             let sealed: Sealed = serde_json::from_str(&enc).unwrap();
             // Flip the context by re-sealing under the wrong id.
-            let wrong = crypto::seal(&s.key, sealed.counter, "record:r-other", &secret("/x/a.txt")).unwrap();
+            let wrong = crypto::seal(
+                &s.key,
+                sealed.counter,
+                "record:r-other",
+                &secret("/x/a.txt"),
+            )
+            .unwrap();
             conn.execute(
                 "UPDATE records SET secret_enc=?1 WHERE id='r1'",
                 params![serde_json::to_string(&wrong).unwrap()],
@@ -746,7 +851,11 @@ mod tests {
             .unwrap();
         }
         let (records, quarantine) = s.load_all().unwrap();
-        assert_eq!(records.len(), 0, "a corrupt row must not be served as a record");
+        assert_eq!(
+            records.len(),
+            0,
+            "a corrupt row must not be served as a record"
+        );
         assert_eq!(quarantine.len(), 1);
         assert_eq!(quarantine[0].record_id, "r1");
         // And its state is now quarantined, so it is excluded from search.
@@ -758,8 +867,14 @@ mod tests {
     fn vectors_survive_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
-        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), Some(&[0.1, 0.2]), Some(&[1.0, 0.0]))
-            .unwrap();
+        s.upsert_record(
+            "r1",
+            &meta(),
+            &secret("/x/a.txt"),
+            Some(&[0.1, 0.2]),
+            Some(&[1.0, 0.0]),
+        )
+        .unwrap();
         drop(s);
         let s2 = test_store(dir.path());
         let (records, _) = s2.load_all().unwrap();
@@ -806,41 +921,59 @@ mod tests {
         std::fs::write(&file, b"original").unwrap();
         let s = test_store(dir.path());
         s.add_folder("f1", dir.path()).unwrap();
-        s.upsert_record("r1", &meta(), &secret(file.to_str().unwrap()), None, None).unwrap();
+        s.upsert_record("r1", &meta(), &secret(file.to_str().unwrap()), None, None)
+            .unwrap();
         assert_eq!(s.remove_folder("f1").unwrap(), 1);
         assert!(s.folders().unwrap().is_empty());
-        assert_eq!(std::fs::read(&file).unwrap(), b"original", "originals must survive");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            b"original",
+            "originals must survive"
+        );
     }
 
     #[test]
     fn missing_files_are_marked() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
-        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
-        s.upsert_record("r2", &meta(), &secret("/x/b.txt"), None, None).unwrap();
+        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None)
+            .unwrap();
+        s.upsert_record("r2", &meta(), &secret("/x/b.txt"), None, None)
+            .unwrap();
         let present = std::collections::HashSet::from(["r1".to_string()]);
         assert_eq!(s.mark_missing(&present).unwrap(), vec!["r2".to_string()]);
         let (records, _) = s.load_all().unwrap();
-        assert_eq!(records.iter().find(|r| r.id == "r2").unwrap().meta.state, RecordState::Missing);
+        assert_eq!(
+            records.iter().find(|r| r.id == "r2").unwrap().meta.state,
+            RecordState::Missing
+        );
         // Idempotent: a second pass reports nothing new.
         assert!(s.mark_missing(&present).unwrap().is_empty());
     }
 
     #[test]
     fn record_id_is_stable_and_path_specific() {
-        assert_eq!(record_id(Path::new("/a/b.txt")), record_id(Path::new("/a/b.txt")));
-        assert_ne!(record_id(Path::new("/a/b.txt")), record_id(Path::new("/a/c.txt")));
+        assert_eq!(
+            record_id(Path::new("/a/b.txt")),
+            record_id(Path::new("/a/b.txt"))
+        );
+        assert_ne!(
+            record_id(Path::new("/a/b.txt")),
+            record_id(Path::new("/a/c.txt"))
+        );
     }
 
     #[test]
     fn folder_count_excludes_quarantined() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
-        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
+        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None)
+            .unwrap();
         assert_eq!(s.folder_record_count("f1").unwrap(), 1);
         let mut m = meta();
         m.state = RecordState::Quarantined;
-        s.upsert_record("r2", &m, &secret("/x/b.txt"), None, None).unwrap();
+        s.upsert_record("r2", &m, &secret("/x/b.txt"), None, None)
+            .unwrap();
         assert_eq!(s.folder_record_count("f1").unwrap(), 1);
     }
 
@@ -848,10 +981,12 @@ mod tests {
     fn upsert_updates_an_existing_record_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
-        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
+        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None)
+            .unwrap();
         let mut m = meta();
         m.size_bytes = 999;
-        s.upsert_record("r1", &m, &secret("/x/a.txt"), None, None).unwrap();
+        s.upsert_record("r1", &m, &secret("/x/a.txt"), None, None)
+            .unwrap();
         let (records, _) = s.load_all().unwrap();
         assert_eq!(records.len(), 1, "a rescan must not duplicate a record");
         assert_eq!(records[0].meta.size_bytes, 999);
@@ -881,6 +1016,10 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap() as u64)
             .collect();
-        assert_eq!(counters.len(), 20, "every record needs a distinct nonce counter");
+        assert_eq!(
+            counters.len(),
+            20,
+            "every record needs a distinct nonce counter"
+        );
     }
 }

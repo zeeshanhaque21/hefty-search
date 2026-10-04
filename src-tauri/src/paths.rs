@@ -45,11 +45,19 @@ pub fn resolve_within(candidate: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
 /// Canonicalize without requiring the final component to exist (used for rename targets).
 pub fn canonicalize_parent(path: &Path) -> Result<PathBuf> {
     let parent = path.parent().ok_or_else(|| {
-        HeftyError::new(ErrorKind::InvalidArgument, "That item has no parent folder", "Choose a different item.")
+        HeftyError::new(
+            ErrorKind::InvalidArgument,
+            "That item has no parent folder",
+            "Choose a different item.",
+        )
     })?;
     let base = canonicalize(parent)?;
     let name = path.file_name().ok_or_else(|| {
-        HeftyError::new(ErrorKind::InvalidArgument, "That name is not usable", "Choose a different name.")
+        HeftyError::new(
+            ErrorKind::InvalidArgument,
+            "That name is not usable",
+            "Choose a different name.",
+        )
     })?;
     Ok(base.join(name))
 }
@@ -121,10 +129,29 @@ pub fn validate_new_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Reject paths that traverse upward or carry a prefix component. Used before
-/// deriving anything from stored or IPC-supplied paths.
+/// True when the path walks above its own root.
+///
+/// `/a/b/../c` is harmless: it resolves back inside itself, so it is not
+/// traversal. `/a/../../c` and any leading `..` are traversal, because they
+/// escape. This mirrors what `canonicalize` would do, applied before any
+/// filesystem access.
 pub fn has_traversal(path: &Path) -> bool {
-    path.components().any(|c| matches!(c, Component::ParentDir))
+    let mut depth: i64 = 0;
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return true;
+                }
+            }
+            Component::Normal(_) => depth += 1,
+            // A rooted path or prefix resets the running depth.
+            Component::RootDir | Component::Prefix(_) => depth = 0,
+            Component::CurDir => {}
+        }
+    }
+    false
 }
 
 /// True when the entry is a downloaded-cloud placeholder rather than real bytes.
@@ -168,7 +195,8 @@ mod windows_placeholder_reexport {
         match std::fs::symlink_metadata(path) {
             Ok(m) => {
                 let attrs = m.file_attributes();
-                (attrs & FILE_ATTRIBUTE_OFFLINE) != 0 || (attrs & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
+                (attrs & FILE_ATTRIBUTE_OFFLINE) != 0
+                    || (attrs & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
             }
             Err(_) => false,
         }
@@ -180,15 +208,13 @@ mod windows_placeholder_reexport {
 pub fn classify_extension(ext: &str) -> Option<crate::model::MediaKind> {
     use crate::model::MediaKind;
     match ext {
-        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "heic" | "heif" | "gif" | "bmp" | "avif" => {
-            Some(MediaKind::Photo)
-        }
+        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "heic" | "heif" | "gif" | "bmp"
+        | "avif" => Some(MediaKind::Photo),
         "mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi" => Some(MediaKind::Video),
         "mp3" | "m4a" | "wav" | "flac" | "aac" | "ogg" | "aiff" => Some(MediaKind::Audio),
-        "pdf" | "docx" | "doc" | "pptx" | "ppt" | "xlsx" | "xls" | "epub" | "txt" | "md" | "markdown"
-        | "rtf" | "csv" | "json" | "log" | "html" | "htm" | "pages" | "numbers" | "key" => {
-            Some(MediaKind::Document)
-        }
+        "pdf" | "docx" | "doc" | "pptx" | "ppt" | "xlsx" | "xls" | "epub" | "txt" | "md"
+        | "markdown" | "rtf" | "csv" | "json" | "log" | "html" | "htm" | "pages" | "numbers"
+        | "key" => Some(MediaKind::Document),
         _ => None,
     }
 }

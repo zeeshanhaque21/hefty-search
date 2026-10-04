@@ -9,10 +9,7 @@ use crate::paths;
 use std::path::{Path, PathBuf};
 
 /// Resolve a stored, decrypted path against the currently selected roots.
-pub fn resolve_indexed(
-    stored_path: &str,
-    roots: &[PathBuf],
-) -> Result<PathBuf> {
+pub fn resolve_indexed(stored_path: &str, roots: &[PathBuf]) -> Result<PathBuf> {
     let p = Path::new(stored_path);
     if paths::has_traversal(p) {
         return Err(HeftyError::new(
@@ -68,7 +65,11 @@ fn open_with(path: &Path, select: Option<bool>) -> Result<()> {
             "Check that an application is installed for this file type, then retry.",
         )
         .with_path(path)),
-        Err(e) => Err(HeftyError::io("Could not launch the system handler", path, &e)),
+        Err(e) => Err(HeftyError::io(
+            "Could not launch the system handler",
+            path,
+            &e,
+        )),
     }
 }
 
@@ -105,7 +106,11 @@ pub fn rename(path: &Path, new_name: &str, root: &Path) -> Result<PathBuf> {
     let target = current
         .parent()
         .ok_or_else(|| {
-            HeftyError::new(ErrorKind::InvalidArgument, "That item has no parent folder", "Choose a file instead.")
+            HeftyError::new(
+                ErrorKind::InvalidArgument,
+                "That item has no parent folder",
+                "Choose a file instead.",
+            )
         })?
         .join(new_name);
 
@@ -185,7 +190,11 @@ mod tests {
         std::fs::write(&b, "b").unwrap();
         let err = rename(&a, "b.txt", &lib).unwrap_err();
         assert_eq!(err.kind, ErrorKind::InvalidArgument);
-        assert_eq!(std::fs::read(&b).unwrap(), b"b", "the existing file must be untouched");
+        assert_eq!(
+            std::fs::read(&b).unwrap(),
+            b"b",
+            "the existing file must be untouched"
+        );
     }
 
     #[test]
@@ -195,9 +204,15 @@ mod tests {
         std::fs::write(&f, "a").unwrap();
         for bad in ["../escape.txt", "sub/dir.txt", "a\\b.txt", "", ".."] {
             let err = rename(&f, bad, &lib).unwrap_err();
-            assert!(matches!(err.kind, ErrorKind::InvalidArgument | ErrorKind::Forbidden), "{bad:?} -> {err:?}");
+            assert!(
+                matches!(err.kind, ErrorKind::InvalidArgument | ErrorKind::Forbidden),
+                "{bad:?} -> {err:?}"
+            );
         }
-        assert!(f.exists(), "the original must survive every rejected rename");
+        assert!(
+            f.exists(),
+            "the original must survive every rejected rename"
+        );
     }
 
     #[test]
@@ -229,6 +244,9 @@ mod tests {
         let (_d, lib) = lib();
         let f = lib.join("same.txt");
         std::fs::write(&f, "x").unwrap();
-        assert_eq!(rename(&f, "same.txt", &lib).unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            rename(&f, "same.txt", &lib).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
     }
 }

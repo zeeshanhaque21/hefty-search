@@ -70,19 +70,32 @@ impl Sealed {
 }
 
 /// Encrypt a JSON-serializable value.
-pub fn seal<T: Serialize>(key: &MasterKey, counter: u64, context: &str, value: &T) -> Result<Sealed> {
+pub fn seal<T: Serialize>(
+    key: &MasterKey,
+    counter: u64,
+    context: &str,
+    value: &T,
+) -> Result<Sealed> {
     let cipher = XChaCha20Poly1305::new(key.as_slice().into());
     let nonce = MasterKey::nonce(counter);
     let aad = context.as_bytes();
     let plain = serde_json::to_vec(value).map_err(|e| {
-        HeftyError::new(ErrorKind::Internal, "Could not encode a record", "Report this as a bug.")
-            .with_detail(e.to_string())
+        HeftyError::new(
+            ErrorKind::Internal,
+            "Could not encode a record",
+            "Report this as a bug.",
+        )
+        .with_detail(e.to_string())
     })?;
     let ct = cipher
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad })
         .map_err(|e| {
-            HeftyError::new(ErrorKind::Internal, "Could not encrypt a record", "Check free disk space.")
-                .with_detail(e.to_string())
+            HeftyError::new(
+                ErrorKind::Internal,
+                "Could not encrypt a record",
+                "Check free disk space.",
+            )
+            .with_detail(e.to_string())
         })?;
     Ok(Sealed {
         v: 1,
@@ -96,9 +109,16 @@ pub fn seal<T: Serialize>(key: &MasterKey, counter: u64, context: &str, value: &
 ///
 /// A failure here means tampering, key rotation mismatch or on-disk corruption.
 /// It is never collapsed into "empty".
-pub fn open<T: serde::de::DeserializeOwned>(key: &MasterKey, context: &str, sealed: &Sealed) -> Result<T> {
+pub fn open<T: serde::de::DeserializeOwned>(
+    key: &MasterKey,
+    context: &str,
+    sealed: &Sealed,
+) -> Result<T> {
     if sealed.is_empty() {
-        return Err(HeftyError::corrupt("Encrypted payload", "payload was empty"));
+        return Err(HeftyError::corrupt(
+            "Encrypted payload",
+            "payload was empty",
+        ));
     }
     if sealed.v != 1 {
         return Err(HeftyError::corrupt(
@@ -110,14 +130,23 @@ pub fn open<T: serde::de::DeserializeOwned>(key: &MasterKey, context: &str, seal
         .decode(&sealed.nonce)
         .map_err(|e| HeftyError::corrupt("Encrypted payload", format!("bad nonce: {e}")))?;
     if nonce.len() != NONCE_LEN {
-        return Err(HeftyError::corrupt("Encrypted payload", "nonce length mismatch"));
+        return Err(HeftyError::corrupt(
+            "Encrypted payload",
+            "nonce length mismatch",
+        ));
     }
-    let ct = B64
-        .decode(&sealed.ciphertext)
-        .map_err(|e| HeftyError::corrupt("Encrypted payload", format!("bad ciphertext encoding: {e}")))?;
+    let ct = B64.decode(&sealed.ciphertext).map_err(|e| {
+        HeftyError::corrupt("Encrypted payload", format!("bad ciphertext encoding: {e}"))
+    })?;
     let cipher = XChaCha20Poly1305::new(key.as_slice().into());
     let plain = cipher
-        .decrypt(XNonce::from_slice(&nonce), Payload { msg: &ct, aad: context.as_bytes() })
+        .decrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: &ct,
+                aad: context.as_bytes(),
+            },
+        )
         .map_err(|_| HeftyError::corrupt("Encrypted payload", "authentication tag mismatch"))?;
     serde_json::from_slice(&plain)
         .map_err(|e| HeftyError::corrupt("Decrypted record", format!("shape mismatch: {e}")))
@@ -135,7 +164,9 @@ pub struct OsKeychainProvider {
 
 impl OsKeychainProvider {
     pub fn new(index_dir: impl AsRef<Path>) -> Self {
-        Self { index_dir: index_dir.as_ref().to_path_buf() }
+        Self {
+            index_dir: index_dir.as_ref().to_path_buf(),
+        }
     }
 }
 
@@ -229,7 +260,13 @@ mod tests {
     #[test]
     fn ciphertext_does_not_contain_plaintext() {
         let key = test_key();
-        let sealed = seal(&key, 1, "record:1", &json!({"path":"/Users/someone/private.txt"})).unwrap();
+        let sealed = seal(
+            &key,
+            1,
+            "record:1",
+            &json!({"path":"/Users/someone/private.txt"}),
+        )
+        .unwrap();
         assert!(!sealed.ciphertext.contains("someone"));
         assert!(!sealed.ciphertext.contains("private"));
     }
@@ -251,7 +288,9 @@ mod tests {
         let sealed = seal(&test_key(), 1, "record:1", &json!({"path":"/a"})).unwrap();
         let other = FixedKeyProvider::new(9).key().unwrap();
         assert_eq!(
-            open::<serde_json::Value>(&other, "record:1", &sealed).unwrap_err().kind,
+            open::<serde_json::Value>(&other, "record:1", &sealed)
+                .unwrap_err()
+                .kind,
             ErrorKind::Corrupt
         );
     }
@@ -261,16 +300,25 @@ mod tests {
         let key = test_key();
         let a = seal(&key, 1, "record:1", &json!({"path":"/a"})).unwrap();
         assert_eq!(
-            open::<serde_json::Value>(&key, "record:2", &a).unwrap_err().kind,
+            open::<serde_json::Value>(&key, "record:2", &a)
+                .unwrap_err()
+                .kind,
             ErrorKind::Corrupt
         );
     }
 
     #[test]
     fn empty_payload_is_corrupt() {
-        let sealed = Sealed { v: 1, counter: 1, nonce: String::new(), ciphertext: String::new() };
+        let sealed = Sealed {
+            v: 1,
+            counter: 1,
+            nonce: String::new(),
+            ciphertext: String::new(),
+        };
         assert_eq!(
-            open::<serde_json::Value>(&test_key(), "record:1", &sealed).unwrap_err().kind,
+            open::<serde_json::Value>(&test_key(), "record:1", &sealed)
+                .unwrap_err()
+                .kind,
             ErrorKind::Corrupt
         );
     }
@@ -280,7 +328,9 @@ mod tests {
         let mut sealed = seal(&test_key(), 1, "record:1", &json!({"path":"/a"})).unwrap();
         sealed.v = 9;
         assert_eq!(
-            open::<serde_json::Value>(&test_key(), "record:1", &sealed).unwrap_err().kind,
+            open::<serde_json::Value>(&test_key(), "record:1", &sealed)
+                .unwrap_err()
+                .kind,
             ErrorKind::Corrupt
         );
     }

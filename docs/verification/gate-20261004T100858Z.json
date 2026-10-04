@@ -1,0 +1,59 @@
+{
+  "startedAtUtc": "20261004T100858Z",
+  "scope": "Development checks only; not semantic, OCR, native UI, visual parity, or Windows E2E proof.",
+  "passed": true,
+  "checks": [
+    {
+      "phase": "frontend",
+      "command": [
+        "rtk",
+        "proxy",
+        "pnpm",
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 0.64,
+      "log": ".local/verification/20261004T100858Z/00-frontend.log",
+      "error": null
+    },
+    {
+      "phase": "frontend",
+      "command": [
+        "rtk",
+        "proxy",
+        "pnpm",
+        "lint"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 3.39,
+      "log": ".local/verification/20261004T100858Z/01-frontend.log",
+      "error": null
+    },
+    {
+      "phase": "frontend",
+      "command": [
+        "rtk",
+        "proxy",
+        "pnpm",
+        "test"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 14.97,
+      "log": ".local/verification/20261004T100858Z/02-frontend.log",
+      "error": null
+    },
+    {
+      "phase": "frontend",
+      "command": [
+        "rtk",
+        "proxy",
+        "pnpm",
+        "build"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 0.87,
+      "log": ".local/verification/20261004T100858Z/03-frontend.log",
+      "error": null
+    }
+  ]
+}

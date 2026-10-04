@@ -6,8 +6,7 @@
 //! `semantic_ready` is false, so the UI never presents lexical hits as proof
 //! that semantic search works.
 
-use crate::model::{MatchType, MediaKind, SearchResponse, SearchResult};
-use crate::search::lexical::LexicalIndex;
+use crate::model::{Evidence, MatchType, MediaKind, SearchResponse, SearchResult};
 
 /// Cosine similarity for L2-normalised vectors.
 pub fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
@@ -50,7 +49,7 @@ pub struct QueryPlan {
 pub struct Candidate {
     pub id: String,
     pub score: f32,
-    pub match_type: MatchType,
+    pub evidence: Evidence,
     pub snippet: String,
 }
 
@@ -60,42 +59,56 @@ pub struct Candidate {
 /// modes therefore outranks one found by either alone, without needing the
 /// scores to share a scale.
 pub fn reciprocal_rank_fusion(sources: &[Vec<Candidate>]) -> Vec<Candidate> {
-    let mut acc: std::collections::HashMap<String, (f32, Candidate)> = std::collections::HashMap::new();
+    let mut acc: std::collections::HashMap<String, (f32, Candidate, Vec<Evidence>)> =
+        std::collections::HashMap::new();
 
     for source in sources {
         for (rank, cand) in source.iter().enumerate() {
             let contribution = 1.0 / (RRF_K + rank as f32 + 1.0);
-            acc.entry(cand.id.clone())
-                .and_modify(|e| {
-                    e.0 += contribution;
-                    // Prefer the more specific match label for display.
-                    if cand.match_type < e.1.match_type {
-                        e.1.match_type = cand.match_type;
-                    }
-                    if !cand.snippet.is_empty() {
-                        e.1.snippet = cand.snippet.clone();
-                    }
-                })
-                .or_insert((contribution, Candidate {
-                    id: cand.id.clone(),
-                    score: 0.0,
-                    match_type: cand.match_type,
-                    snippet: cand.snippet.clone(),
-                }));
+            let entry = acc.entry(cand.id.clone()).or_insert_with(|| {
+                (
+                    0.0,
+                    Candidate {
+                        id: cand.id.clone(),
+                        score: 0.0,
+                        evidence: cand.evidence,
+                        snippet: cand.snippet.clone(),
+                    },
+                    Vec::new(),
+                )
+            });
+            entry.0 += contribution;
+            entry.2.push(cand.evidence);
+            // Keep the strongest single piece of evidence for display.
+            if cand.evidence < entry.1.evidence {
+                entry.1.evidence = cand.evidence;
+            }
+            if !cand.snippet.is_empty() {
+                entry.1.snippet = cand.snippet.clone();
+            }
         }
     }
 
     let mut out: Vec<Candidate> = acc
         .into_values()
-        .map(|(fused, mut c)| {
+        .map(|(fused, mut c, evidences)| {
             // Two sources cannot exceed 2.0; normalise so the wire score stays
             // a 0..1 ranking value.
             c.score = (fused / (2.0 * (1.0 / (RRF_K + 1.0)))).clamp(0.0, 1.0);
+            // Agreement between two different retrieval modes is itself
+            // evidence, so report it as mixed rather than as one of the parts.
+            let distinct: std::collections::HashSet<&Evidence> = evidences.iter().collect();
+            if distinct.len() > 1 {
+                c.evidence = Evidence::MixedRetrieval;
+            }
             c
         })
         .collect();
     out.sort_by(|a, b| {
-        b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then(a.id.cmp(&b.id))
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.id.cmp(&b.id))
     });
     out
 }
@@ -113,7 +126,7 @@ pub fn rank_visual(records: &[(String, Vec<f32>)], query: &[f32], floor: f32) ->
         .map(|(id, s)| Candidate {
             id,
             score: ((s + 1.0) / 2.0).clamp(0.0, 1.0),
-            match_type: MatchType::Visual,
+            evidence: Evidence::Visual,
             snippet: String::new(),
         })
         .collect()
@@ -132,35 +145,61 @@ pub fn rank_text(records: &[(String, Vec<f32>)], query: &[f32], floor: f32) -> V
         .map(|(id, s)| Candidate {
             id,
             score: ((s + 1.0) / 2.0).clamp(0.0, 1.0),
-            match_type: MatchType::Semantic,
+            evidence: Evidence::TextVector,
             snippet: String::new(),
         })
         .collect()
 }
 
+/// Everything the wire needs about a matched record.
+///
+/// Cloned per candidate during assembly, so the index can hand out owned values
+/// without holding a borrow across the response build.
+#[derive(Debug, Clone)]
+pub struct MatchMeta {
+    pub path: String,
+    pub name: String,
+    pub kind: MediaKind,
+    pub timestamp_seconds: Option<f64>,
+    pub folder_id: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub modified_at: Option<String>,
+    pub thumbnail_url: Option<String>,
+    /// True when the matched text came from OCR, so the label is honest.
+    pub ocr: bool,
+}
+
 /// Assemble the wire response from fused candidates.
-#[allow(clippy::too_many_arguments)]
 pub fn assemble(
     query: &str,
     fused: Vec<Candidate>,
-    lookup: &dyn Fn(&str) -> Option<(String, String, MediaKind, Option<f64>)>,
+    lookup: &dyn Fn(&str) -> Option<MatchMeta>,
     plan: &QueryPlan,
     total: usize,
 ) -> SearchResponse {
     let results = fused
         .into_iter()
         .filter_map(|c| {
-            let (path, name, kind, ts) = lookup(&c.id)?;
+            let m = lookup(&c.id)?;
+            // OCR text is labelled as such rather than presented as document text.
+            let match_type = if m.ocr && c.evidence != Evidence::MixedRetrieval {
+                MatchType::Ocr
+            } else {
+                c.evidence.to_match_type()
+            };
             Some(SearchResult {
                 id: c.id,
-                path,
-                name,
-                kind,
+                path: m.path,
+                name: m.name,
+                kind: m.kind,
                 score: c.score,
-                match_type: c.match_type,
+                match_type,
                 snippet: c.snippet,
-                thumbnail_url: None,
-                timestamp_seconds: ts,
+                thumbnail_url: m.thumbnail_url,
+                timestamp_seconds: m.timestamp_seconds,
+                folder_id: m.folder_id,
+                size_bytes: m.size_bytes,
+                modified_at: m.modified_at,
             })
         })
         .collect::<Vec<_>>();
@@ -177,14 +216,22 @@ pub fn assemble(
 mod tests {
     use super::*;
 
-    fn c(id: &str, mt: MatchType) -> Candidate {
-        Candidate { id: id.into(), score: 0.5, match_type: mt, snippet: String::new() }
+    fn c(id: &str, ev: Evidence) -> Candidate {
+        Candidate {
+            id: id.into(),
+            score: 0.5,
+            evidence: ev,
+            snippet: String::new(),
+        }
     }
 
     #[test]
     fn record_found_by_both_modes_outranks_single_mode() {
-        let a = vec![c("both", MatchType::Exact), c("lexonly", MatchType::Exact)];
-        let b = vec![c("both", MatchType::Visual)];
+        let a = vec![
+            c("both", Evidence::ExactName),
+            c("lexonly", Evidence::ExactName),
+        ];
+        let b = vec![c("both", Evidence::Visual)];
         let fused = reciprocal_rank_fusion(&[a, b]);
         assert_eq!(fused[0].id, "both");
         assert!(fused[0].score > fused[1].score);
@@ -192,7 +239,10 @@ mod tests {
 
     #[test]
     fn fused_scores_stay_in_unit_interval() {
-        let fused = reciprocal_rank_fusion(&[vec![c("a", MatchType::Exact)], vec![c("a", MatchType::Visual)]]);
+        let fused = reciprocal_rank_fusion(&[
+            vec![c("a", Evidence::ExactName)],
+            vec![c("a", Evidence::Visual)],
+        ]);
         for x in &fused {
             assert!(x.score >= 0.0 && x.score <= 1.0, "{}", x.score);
         }
@@ -200,9 +250,15 @@ mod tests {
 
     #[test]
     fn rank_order_is_deterministic_on_ties() {
-        let fused = reciprocal_rank_fusion(&[vec![c("b", MatchType::Exact), c("a", MatchType::Exact)]]);
+        let fused = reciprocal_rank_fusion(&[vec![
+            c("b", Evidence::ExactName),
+            c("a", Evidence::ExactName),
+        ]]);
         assert_eq!(fused[0].id, "b");
-        let again = reciprocal_rank_fusion(&[vec![c("b", MatchType::Exact), c("a", MatchType::Exact)]]);
+        let again = reciprocal_rank_fusion(&[vec![
+            c("b", Evidence::ExactName),
+            c("a", Evidence::ExactName),
+        ]]);
         assert_eq!(again[0].id, fused[0].id);
     }
 
@@ -210,8 +266,13 @@ mod tests {
     fn visual_space_never_matches_text_space_records() {
         // A text-space vector must not be compared to a visual query vector.
         let records = vec![("t".to_string(), vec![0.1, 0.9, 0.0])];
-        let visual_query = vec![0.9, 0.1, 0.0]; // different dim count
-        assert!(rank_visual(&records, &visual_query, 0.0).is_empty());
+        // Different dimensionality: a text-space vector must never be compared
+        // against a visual query vector.
+        let visual_query = vec![0.9, 0.1];
+        assert!(
+            rank_visual(&records, &visual_query, 0.0).is_empty(),
+            "mismatched dimensions must yield no visual hits"
+        );
     }
 
     #[test]
@@ -242,7 +303,7 @@ mod tests {
         let hits = rank_visual(&records, &[1.0, 0.0], 0.5);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "near");
-        assert_eq!(hits[0].match_type, MatchType::Visual);
+        assert_eq!(hits[0].evidence, Evidence::Visual);
     }
 
     #[test]

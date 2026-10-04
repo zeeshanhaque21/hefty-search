@@ -113,7 +113,13 @@ pub struct HeftyError {
 
 impl HeftyError {
     pub fn new(kind: ErrorKind, message: impl Into<String>, action: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), action: action.into(), path: None, detail: None }
+        Self {
+            kind,
+            message: message.into(),
+            action: action.into(),
+            path: None,
+            detail: None,
+        }
     }
 
     pub fn with_path(mut self, path: impl AsRef<Path>) -> Self {
@@ -139,7 +145,7 @@ impl HeftyError {
     pub fn storage(context: &str, err: impl std::fmt::Display) -> Self {
         Self::new(
             ErrorKind::Storage,
-            format!("{context}"),
+            context,
             "Restart Hefty Search. If it persists, the index location may be unwritable.",
         )
         .with_detail(err.to_string())
@@ -165,7 +171,9 @@ impl HeftyError {
 
 fn action_for_io(kind: &str) -> String {
     match kind {
-        "permission denied" => "Grant Hefty Search access to the folder in System Settings, then retry.",
+        "permission denied" => {
+            "Grant Hefty Search access to the folder in System Settings, then retry."
+        }
         "no such file or directory" => "The file moved or was deleted. Rescan the folder.",
         "not enough space" => "Free disk space and retry.",
         "resource busy" => "Close the file in another application and retry.",

@@ -36,14 +36,24 @@ fn emit_icons() {
     // the container itself rather than depending on iconutil or a temporary
     // iconset directory.
     let gen = out_dir.join("icon_generator");
-    let compiled = Command::new("swiftc").arg("-O").arg(&src).arg("-o").arg(&gen).status();
+    let compiled = Command::new("swiftc")
+        .arg("-O")
+        .arg(&src)
+        .arg("-o")
+        .arg(&gen)
+        .status();
     match compiled {
         Ok(s) if s.success() => {}
         Ok(_) => return println!("cargo:warning=icon generator failed to compile; using defaults"),
-        Err(e) => return println!("cargo:warning=swiftc unavailable ({e}); skipping icon generation"),
+        Err(e) => {
+            return println!("cargo:warning=swiftc unavailable ({e}); skipping icon generation")
+        }
     }
     match Command::new(&gen).arg(&dst).status() {
-        Ok(s) if s.success() => println!("cargo:warning=generated original app icon at {}", dst.display()),
+        Ok(s) if s.success() => println!(
+            "cargo:warning=generated original app icon at {}",
+            dst.display()
+        ),
         Ok(_) => println!("cargo:warning=icon generation failed; bundler will use defaults"),
         Err(e) => println!("cargo:warning=icon generator could not run ({e})"),
     }

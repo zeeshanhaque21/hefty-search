@@ -24,6 +24,8 @@ hefty-inference = { path = "../crates/inference" }
 # floating translucent search window needs.
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
+# Native folder picker, which is the only way a root enters the index.
+tauri-plugin-dialog = "2"
 # global-hotkey supplies the typed Code/Modifiers constructors used to build the
 # Option+Space shortcut; the plugin re-exports it only on some platforms.
 global-hotkey = "0.8"

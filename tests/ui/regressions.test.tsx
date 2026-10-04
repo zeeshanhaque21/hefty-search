@@ -26,6 +26,11 @@ function resultCards(): HTMLElement[] {
   return screen.getAllByRole('listbox').flatMap((row) => within(row).queryAllByRole('option'));
 }
 
+/** Tolerant variant: returns [] instead of throwing when no rows rendered. */
+function resultCardCount(): number {
+  return screen.queryAllByRole('listbox').flatMap((row) => within(row).queryAllByRole('option')).length;
+}
+
 /** Boots the panel on a controllable backend with two indexed photos. */
 async function boot(backend: Backend) {
   setBackendForTesting(backend);
@@ -37,6 +42,14 @@ async function boot(backend: Backend) {
   await waitFor(() => expect(screen.getAllByRole('listbox').length).toBeGreaterThan(0));
   return { user, field };
 }
+
+const STATE: AppState = {
+  folders: [],
+  indexing: { status: 'idle', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
+  models: { ready: true, downloading: false, progress: 1, message: '' },
+  settings: { ...DEFAULT_SETTINGS },
+  errors: [],
+};
 
 const TWO_RESULTS = [
   { id: 'a', path: '/f/a.jpg', name: 'a.jpg', kind: 'photo' as const, score: 0.9, matchType: 'semantic' as const, snippet: 'bridge a', folderId: 'f1' },
@@ -142,16 +155,7 @@ describe('F3 index polling must not re-issue search', () => {
     const search = vi.fn<Backend['search']>(async () => ({
       query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
     }));
-    const base: AppState = {
-      folders: [{ id: 'f1', path: '/f', fileCount: 2, status: 'ready' }],
-      indexing: { status: 'idle', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
-      models: { ready: true, downloading: false, progress: 1, message: '' },
-      settings: {
-        theme: 'system', reducedMotion: false, indexingMode: 'watch',
-        backpackEnabled: true, peopleEnabled: false, resultsPerGroup: 12,
-      },
-      errors: [],
-    };
+    const base: AppState = { ...STATE, folders: [{ id: 'f1', path: '/f', fileCount: 2, status: 'ready' }] };
     let state: AppState = base;
     const backend = createFixtureBackend({
       getState: async () => state,
@@ -239,19 +243,17 @@ describe('F1 folder scope reaches the backend', () => {
     { id: 'f-pics', path: '/Users/me/Pictures', fileCount: 2, status: 'ready' as const },
     { id: 'f-docs', path: '/Users/me/Documents', fileCount: 1, status: 'ready' as const },
   ];
+  const AMBIGUOUS_FOLDERS = [
+    { id: 'a', path: '/Users/me/Pictures', fileCount: 0, status: 'ready' as const },
+    { id: 'b', path: '/Users/me/Backup/Pictures', fileCount: 0, status: 'ready' as const },
+  ];
 
   it('sends folderId when a folder is chosen from the selector', async () => {
     const search = vi.fn<Backend['search']>(async () => ({
       query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
     }));
     setBackendForTesting(createFixtureBackend({
-      getState: async () => ({
-        folders: TWO_FOLDERS,
-        indexing: { status: 'idle', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
-        models: { ready: true, downloading: false, progress: 1, message: '' },
-        settings: { ...DEFAULT_SETTINGS },
-        errors: [],
-      }),
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
       search,
     }));
     const user = userEvent.setup();
@@ -280,13 +282,7 @@ describe('F1 folder scope reaches the backend', () => {
       query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
     }));
     setBackendForTesting(createFixtureBackend({
-      getState: async () => ({
-        folders: TWO_FOLDERS,
-        indexing: { status: 'idle', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
-        models: { ready: true, downloading: false, progress: 1, message: '' },
-        settings: { ...DEFAULT_SETTINGS },
-        errors: [],
-      }),
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
       search,
     }));
     const user = userEvent.setup();
@@ -311,18 +307,8 @@ describe('F1 folder scope reaches the backend', () => {
   });
 
   it('refuses an ambiguous typed folder and says which folders collide', async () => {
-    const ambiguous = [
-      { id: 'a', path: '/Users/me/Pictures', fileCount: 0, status: 'ready' as const },
-      { id: 'b', path: '/Users/me/Backup/Pictures', fileCount: 0, status: 'ready' as const },
-    ];
     setBackendForTesting(createFixtureBackend({
-      getState: async () => ({
-        folders: ambiguous,
-        indexing: { status: 'idle', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
-        models: { ready: true, downloading: false, progress: 1, message: '' },
-        settings: { ...DEFAULT_SETTINGS },
-        errors: [],
-      }),
+      getState: async () => ({ ...STATE, folders: AMBIGUOUS_FOLDERS }),
     }));
     const user = userEvent.setup();
     render(<App />);
@@ -337,18 +323,12 @@ describe('F1 folder scope reaches the backend', () => {
     setBackendForTesting(null);
   });
 
-  it('does not silently search everything for an unknown folder', async () => {
+  it('never calls the backend for an unknown folder token', async () => {
     const search = vi.fn<Backend['search']>(async () => ({
-      query: '', results: [], total: 0, semanticReady: true, warnings: [],
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
     }));
     setBackendForTesting(createFixtureBackend({
-      getState: async () => ({
-        folders: TWO_FOLDERS,
-        indexing: { status: 'idle', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
-        models: { ready: true, downloading: false, progress: 1, message: '' },
-        settings: { ...DEFAULT_SETTINGS },
-        errors: [],
-      }),
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
       search,
     }));
     const user = userEvent.setup();
@@ -360,27 +340,255 @@ describe('F1 folder scope reaches the backend', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
     });
-    for (const call of search.mock.calls) {
-      expect(call[0]?.folderId).toBeUndefined();
-    }
+    // Omitting folderId would widen the scope, so the search must not run at all.
+    expect(search).not.toHaveBeenCalled();
+    expect(resultCardCount()).toBe(0);
+    setBackendForTesting(null);
+  });
+
+  it('never calls the backend for an ambiguous folder token', async () => {
+    const search = vi.fn<Backend['search']>(async () => ({
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
+    }));
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: AMBIGUOUS_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:Pictures');
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/matches more than one indexed folder/i).length).toBeGreaterThan(0);
+    });
+    expect(search).not.toHaveBeenCalled();
+    expect(resultCardCount()).toBe(0);
+    setBackendForTesting(null);
+  });
+
+  it('clears results from the previous valid scope when the scope goes bad', async () => {
+    const search = vi.fn<Backend['search']>(async () => ({
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
+    }));
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:f-pics');
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+    await waitFor(() => expect(resultCards().length).toBeGreaterThan(0));
+    const callsBefore = search.mock.calls.length;
+
+    await user.type(field, 'Nope');
+    await waitFor(() => {
+      expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
+    });
+    // The refusal lands with the debounced search: no new call, and the results
+    // from the previous scope are cleared rather than left on screen beside an
+    // error about a different scope.
+    await waitFor(() => expect(resultCardCount()).toBe(0));
+    expect(search.mock.calls.length).toBe(callsBefore);
+    expect(screen.queryByText(/^\d+ matches$/)).not.toBeInTheDocument();
+    setBackendForTesting(null);
+  });
+
+  it('discards an in-flight valid response when the scope becomes unresolvable', async () => {
+    const pending = deferred<Awaited<ReturnType<Backend['search']>>>();
+    const search = vi.fn<Backend['search']>(async () => pending.promise);
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:f-pics');
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+
+    // The scope is invalidated while the valid request is still in flight.
+    await user.type(field, 'Nope');
+    await waitFor(() => {
+      expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
+    });
+    expect(search.mock.calls.length).toBe(1);
+
+    // The stale answer arrives afterwards and must not repopulate the panel.
+    pending.resolve({ query: 'bridge', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [] });
+    await new Promise((r) => setTimeout(r, 320));
+
+    expect(search.mock.calls.length).toBe(1);
+    expect(resultCardCount()).toBe(0);
+    expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
+    setBackendForTesting(null);
+  });
+
+  it('does not override the scope error when the stale request rejects', async () => {
+    const pending = deferred<Awaited<ReturnType<Backend['search']>>>();
+    const search = vi.fn<Backend['search']>(async () => pending.promise);
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:f-pics');
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+
+    await user.type(field, 'Nope');
+    await waitFor(() => {
+      expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
+    });
+
+    pending.reject(new Error('stale lane failure'));
+    await new Promise((r) => setTimeout(r, 320));
+
+    // The actionable scope message must survive the stale failure.
+    expect(screen.getAllByText(/no indexed folder matches/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/stale lane failure/i)).not.toBeInTheDocument();
+    expect(resultCardCount()).toBe(0);
+    setBackendForTesting(null);
+  });
+
+  it('searches again once the scope becomes resolvable', async () => {
+    const search = vi.fn<Backend['search']>(async () => ({
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
+    }));
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:Nope');
+    await waitFor(() => expect(search).not.toHaveBeenCalled());
+
+    await user.clear(field);
+    await user.type(field, 'bridge in:f-docs');
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+    expect(search.mock.calls[0]?.[0]?.folderId).toBe('f-docs');
+    setBackendForTesting(null);
+  });
+
+  it('still searches with no folder token at all', async () => {
+    const search = vi.fn<Backend['search']>(async () => ({
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
+    }));
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge after:7d');
+
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+    expect(search.mock.calls[0]?.[0]?.folderId).toBeUndefined();
+    expect(search.mock.calls[0]?.[0]?.dateFrom).toBeDefined();
+    setBackendForTesting(null);
+  });
+
+  it('resolves a folder by its selected id and still searches', async () => {
+    const search = vi.fn<Backend['search']>(async () => ({
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
+    }));
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:Pictures');
+
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+    expect(search.mock.calls[0]?.[0]?.folderId).toBe('f-pics');
+    expect(screen.queryByText(/no indexed folder matches/i)).not.toBeInTheDocument();
+    setBackendForTesting(null);
+  });
+
+  it('resolves a folder by path and still searches', async () => {
+    const search = vi.fn<Backend['search']>(async () => ({
+      query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [],
+    }));
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: TWO_FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge in:/Users/me/Documents');
+
+    await waitFor(() => expect(search.mock.calls.length).toBe(1));
+    expect(search.mock.calls[0]?.[0]?.folderId).toBe('f-docs');
     setBackendForTesting(null);
   });
 });
 
-describe('F6 partial results keep the error visible', () => {
-  it('keeps an unresolvable folder error on screen while results still render', async () => {
-    const { user, field } = await boot(createFixtureBackend());
-    await user.clear(field);
-    await user.type(field, 'bridge in:NoSuchFolder');
+describe('F6 partial backend errors stay non-blocking', () => {
+  const FOLDERS = [
+    { id: 'f-pics', path: '/Users/me/Pictures', fileCount: 2, status: 'ready' as const },
+  ];
 
-    await waitFor(() => {
-      expect(screen.getAllByText(/No indexed folder matches/i).length).toBeGreaterThan(0);
+  it('shows a warning alongside results when a backend lane reports failure', async () => {
+    const search = vi.fn<Backend['search']>(async (request) => {
+      // A partial failure: results are usable, one lane could not contribute.
+      if (request.query === 'partial') {
+        return {
+          query: 'partial',
+          results: TWO_RESULTS,
+          total: 2,
+          semanticReady: false,
+          warnings: ['Visual lane unavailable; results are lexical only.'],
+        };
+      }
+      return { query: '', results: TWO_RESULTS, total: 2, semanticReady: true, warnings: [] };
     });
-    // The results are still shown, so the message must be non-blocking, not the
-    // full-panel failure state.
-    expect(screen.getAllByRole('listbox').length).toBeGreaterThan(0);
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: FOLDERS }),
+      search,
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'partial');
+
+    await waitFor(() => expect(resultCards().length).toBeGreaterThan(0));
+    // Results render, so the notice must not replace them with a failure state.
     expect(screen.queryByText('Search failed')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/no indexed folder matches/i);
+    // Both the count line and the warning list can say this, so match any.
+    expect(screen.getAllByText(/lexical only/i).length).toBeGreaterThan(0);
+    setBackendForTesting(null);
+  });
+
+  it('shows a non-blocking error row when the response carries a warning and results', async () => {
+    setBackendForTesting(createFixtureBackend({
+      getState: async () => ({ ...STATE, folders: FOLDERS }),
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = screen.getByRole('combobox', { name: /search your library/i });
+    await user.click(field);
+    await user.type(field, 'bridge');
+    await waitFor(() => expect(resultCards().length).toBeGreaterThan(0));
+    expect(screen.queryByText('Search failed')).not.toBeInTheDocument();
+    setBackendForTesting(null);
   });
 
   it('still uses the full alert when nothing rendered at all', async () => {

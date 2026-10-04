@@ -93,15 +93,22 @@ pub fn heif_dimensions(path: &Path) -> Result<Extracted> {
 #[cfg(target_os = "macos")]
 fn run_helper(helper: &Path, path: &Path, mode: &str) -> Result<Extracted> {
     // No shell, so a filename cannot become a command.
-    let output = Command::new(helper).arg(path).arg(mode).output().map_err(|e| {
-        HeftyError::new(
-            ErrorKind::Unavailable,
-            format!("Could not run the native image helper: {}", e.kind_message()),
-            "Reinstall the app, then rescan this folder.",
-        )
-        .with_path(path)
-        .with_detail(e.to_string())
-    })?;
+    let output = Command::new(helper)
+        .arg(path)
+        .arg(mode)
+        .output()
+        .map_err(|e| {
+            HeftyError::new(
+                ErrorKind::Unavailable,
+                format!(
+                    "Could not run the native image helper: {}",
+                    e.kind_message()
+                ),
+                "Reinstall the app, then rescan this folder.",
+            )
+            .with_path(path)
+            .with_detail(e.to_string())
+        })?;
 
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
@@ -146,9 +153,17 @@ fn run_helper(helper: &Path, path: &Path, mode: &str) -> Result<Extracted> {
 /// indexing time is not spent on images with no text.
 pub fn should_ocr(name: &str, extension: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    let scanned = ["screenshot", "scan", "receipt", "invoice", "statement", "passport", "license"]
-        .iter()
-        .any(|k| lower.contains(k));
+    let scanned = [
+        "screenshot",
+        "scan",
+        "receipt",
+        "invoice",
+        "statement",
+        "passport",
+        "license",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
     scanned || matches!(extension, "tif" | "tiff")
 }
 

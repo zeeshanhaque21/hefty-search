@@ -8,8 +8,8 @@ The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Space Bunny UI/backend repairs and independent Muse inference review are active with disjoint ownership.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
-The first UI repair handoff passed development/browser checks and remote CI, but fresh Muse review accepts only F2-F9.
-Unknown/ambiguous folder scope still widens to an unconstrained search, so F1 is back in a narrow repair round.
+All nine original UI correctness findings now have fresh independent acceptance.
+The final folder-scope repair passed coordinator-run development checks with 151 tests and independent Muse scope review.
 
 The first source-independent Muse review is saved in docs/reviews/000-contract-review.md.
 The coordinator tightened contracts and acceptance criteria in response; source/runtime conformance remains pending.
@@ -21,8 +21,8 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Checks and CI green; Muse accepts F2-F9, F1 refusal repair active | Space Bunny UI |
-| Tauri backend and encrypted index | Initial handoff compile-unverified; compile repairs and real fixture smoke active | Space Bunny backend |
+| Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
+| Tauri backend and encrypted index | Compile and 154 unit tests reported; integration compile fix and real smoke active | Fresh Space Bunny backend |
 | Portable local inference and verified model setup | Real model smoke and integrity checks reported; independent verification pending | Space Bunny inference / Muse critic |
 | Integration and native macOS validation | Pending first working slice | Coordinator |
 | Audio/video and remaining feature parity | Pending core slice | Subsequent builders |
@@ -38,6 +38,8 @@ Only helper OCR and generated icons were reported as run successfully, not the R
 The worker is repairing known compilation defects and must produce a real selected-fixture indexing/search smoke before review.
 The verification runner now uses the backend's actual HEFTY_INDEX_DIR and HEFTY_MODEL_ROOT environment names, with a passing environment-isolation unit test.
 The evidence boundary and repair assignment are recorded in docs/verification/004-backend-handoff.md.
+The recovered second handoff reports a compiling backend and 154 passing unit tests, but integration tests did not compile due to four invalid byte literals.
+A fresh worker is proving the integration slice and adding OCR/semantic retrieval evidence; details are in docs/verification/008-backend-unit-handoff.md.
 
 ## Inference handoff
 
@@ -63,6 +65,8 @@ The earlier failure is recorded in docs/verification/003-wip-ci.md.
 Remote run 37193551956 passed for exact commit 6d838f79dba4bc9713a3dcec9ae34e62a05f0bc5.
 That green CI does not close F1, whose existing regression incorrectly permits an unconstrained search alongside an error banner.
 The narrow follow-up must refuse unresolved scopes without any search request and prevent earlier responses from repopulating results.
+That follow-up is now independently accepted in docs/reviews/004-ui-scope-refusal.md, with coordinator-run 151 tests and fresh Muse browser scope verification.
+The executed evidence is recorded in docs/verification/007-ui-scope-refusal.md.
 
 ## Prepared test data
 
