@@ -9,7 +9,8 @@ The approved plan, architecture RFC, contracts, and acceptance criteria are vers
 Required Muse backend/native-transport and downloader reviews are rate-limited, with no verdict or reset time available.
 Disjoint Space Bunny visual-panel and media-extraction builds continue.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
-The backend builder is investigating a source-level Unicode snippet-offset hypothesis through a real indexing reproduction.
+The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
+The backend builder is now addressing the demonstrated OCR filename-eligibility gap using real neutral-filename image retrieval.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
 All nine original UI correctness findings now have fresh independent acceptance.
 The final folder-scope repair passed coordinator-run development checks with 151 tests and independent Muse scope review.
@@ -25,7 +26,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
-| Tauri backend and encrypted index | Coordinator: 158 unit + 13 integration green; Unicode snippet investigation active; Muse blocked | Space Bunny / Coordinator |
+| Tauri backend and encrypted index | Coordinator: 161 unit + 14 integration green; neutral-image OCR coverage active; Muse blocked | Space Bunny / Coordinator |
 | Portable local inference and verified model setup | Independent core PASS; download hardening green in builder checks; fresh critic rate-limited | Muse download critic |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Real local ASR and timestamped frame slice active; backend integration later | Space Bunny media |
@@ -41,6 +42,7 @@ Review capacity and the namespace correction assignment are recorded in docs/ver
 The namespace correction handoff passed builder checks without accessing personal/reference state; evidence and remaining built-app gates are in docs/verification/017-native-namespace-handoff.md.
 The coordinator then passed the representative indexing sample, 158 library tests, thirteen integration tests, six namespace tests, and fourteen production-wrapper transport tests.
 Exact commands, isolation paths, and the subsequent unverified Unicode hypothesis are recorded in docs/verification/018-coordinator-backend-checks.md.
+That hypothesis subsequently reproduced a real panic and passed a root-fix regression, with current evidence and the next OCR slice recorded in docs/verification/019-unicode-snippet-regression.md.
 
 ## Backend handoff
 

@@ -311,24 +311,64 @@ pub fn within_edits(a: &str, b: &str, budget: usize) -> bool {
 /// Characters of context either side of a hit.
 const SNIPPET_RADIUS: usize = 60;
 
+/// Find `needle` case-insensitively, returning the ORIGINAL byte range of the
+/// match.
+///
+/// `str::find` on a lowercased copy returns a byte offset into THAT copy, and
+/// that offset is meaningless against the original whenever lowercasing changes
+/// the byte length: `U+0130` (2 bytes) lowercases to 3 bytes, so a long run of
+/// such characters pushes the offset past the end of the original and an
+/// index-derived slice runs out of bounds. Instead of reusing the offset, walk
+/// the original characters and record where each character boundary of the
+/// lowercase stream came from, then translate through that map.
+///
+/// Guarantees: both returned offsets are char boundaries of `haystack`,
+/// `start <= end`, and both are within `haystack.len()`.
+fn find_case_insensitive(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    let low_needle = needle.to_lowercase();
+    let mut low = String::with_capacity(haystack.len());
+    // (byte offset in `low`, byte offset in `haystack`) at each character
+    // boundary reached while building the lowercase stream.
+    let mut marks: Vec<(usize, usize)> = Vec::with_capacity(haystack.len() / 2 + 2);
+    marks.push((0, 0));
+    for (i, ch) in haystack.char_indices() {
+        low.extend(ch.to_lowercase());
+        marks.push((low.len(), i + ch.len_utf8()));
+    }
+
+    let idx = low.find(&low_needle)?;
+    let end_low = idx + low_needle.len();
+    // Last boundary at or before the match start; the first boundary at or after
+    // the match end. If either lands inside a single character's expansion, the
+    // clamp widens to the whole character rather than splitting it.
+    let start_orig = marks
+        .iter()
+        .rev()
+        .find(|(l, _)| *l <= idx)
+        .map(|(_, o)| *o)?;
+    let end_orig = marks.iter().find(|(l, _)| *l >= end_low).map(|(_, o)| *o)?;
+    Some((start_orig, end_orig))
+}
+
 fn window_around(haystack: &str, needle: &str) -> Option<String> {
-    // Find on the lowercased copy but slice the original. For ASCII these are
-    // byte-identical; for text whose lowercase form differs in length (e.g.
-    // 'İ' lowercases to two chars) the index would not land on the same
-    // character, so the needle's matched length is recovered from the copy.
-    let h = haystack.to_lowercase();
-    let idx = h.find(needle)?;
-    let start = idx.saturating_sub(SNIPPET_RADIUS);
-    let end = (idx + needle.len() + SNIPPET_RADIUS).min(haystack.len());
-    // Snap to char boundaries so multi-byte text is never split.
-    let mut s = start;
-    while s < haystack.len() && !haystack.is_char_boundary(s) {
-        s += 1;
+    let (match_start, match_end) = find_case_insensitive(haystack, needle)?;
+
+    // Both match offsets are already char boundaries, so clamping the radius
+    // around them cannot split a character if we snap back to a boundary.
+    let mut s = match_start.saturating_sub(SNIPPET_RADIUS);
+    while s > 0 && !haystack.is_char_boundary(s) {
+        s -= 1;
     }
-    let mut e = end;
-    while e > s && !haystack.is_char_boundary(e) {
-        e -= 1;
+    let mut e = (match_end + SNIPPET_RADIUS).min(haystack.len());
+    while e < haystack.len() && !haystack.is_char_boundary(e) {
+        e += 1;
     }
+
+    // s <= match_start and e >= match_end by construction, so the slice is valid
+    // and always contains the matched needle.
     let mut out = String::new();
     if s > 0 {
         out.push('…');
@@ -493,6 +533,61 @@ mod tests {
         let s = ix.snippet_for("r1", "ünïcode");
         // Would panic on a split boundary; assert it renders cleanly.
         assert!(s.contains("ünïcode"));
+    }
+
+    #[test]
+    fn snippet_window_survives_an_expanding_lowercase_prefix() {
+        // U+0130 is 2 bytes but lowercases to 3, so the lowercased copy is far
+        // longer than the original and a naive byte offset runs past its end.
+        let text = format!("{} needlemarker tail", "\u{0130}".repeat(1000));
+        let s =
+            window_around(&text, "needlemarker").expect("a matching needle must produce a window");
+        assert!(s.contains("needlemarker"), "the match must be shown: {s:?}");
+        assert!(
+            s.chars().count() < 200,
+            "the window must stay bounded: {}",
+            s.len()
+        );
+        assert!(!s.contains('\u{FFFD}'), "no split characters: {s:?}");
+        // The characters before the match must be intact original characters.
+        assert!(
+            s.contains('\u{0130}'),
+            "surrounding text must be preserved: {s:?}"
+        );
+    }
+
+    #[test]
+    fn case_insensitive_match_returns_original_offsets() {
+        // ASCII: byte-identical either way.
+        assert_eq!(find_case_insensitive("hello world", "world"), Some((6, 11)));
+        // Case-insensitive, and both offsets land on original char boundaries.
+        let hay = "Grüße MÜLLER heute";
+        let (s, e) = find_case_insensitive(hay, "müller").expect("case-insensitive match");
+        assert!(hay.is_char_boundary(s) && hay.is_char_boundary(e));
+        assert!(s <= e);
+        assert_eq!(&hay[s..e].to_lowercase(), "müller");
+    }
+
+    #[test]
+    fn window_is_bounded_and_correct_for_emoji_and_cjk() {
+        for (text, needle) in [
+            (
+                "🎉🎉🎉 party 🎉🎉 needlemarker 🎉🎉🎉🎉🎉🎉",
+                "needlemarker",
+            ),
+            (
+                &format!(
+                    "{}needlemarker{}",
+                    "日本語のテキストです".repeat(20),
+                    "終わり".repeat(10)
+                ),
+                "needlemarker",
+            ),
+        ] {
+            let s = window_around(text, needle).expect("must find the needle");
+            assert!(s.contains(needle), "needle must be present for {text:?}");
+            assert!(!s.contains('\u{FFFD}'), "no split characters for {text:?}");
+        }
     }
 
     #[test]

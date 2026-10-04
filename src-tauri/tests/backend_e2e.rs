@@ -906,3 +906,241 @@ fn real_vision_ocr_indexes_a_neutral_named_image_and_matches_its_body_text() {
             .collect::<Vec<_>>()
     );
 }
+
+/// The marker lives only in the document body, never in the filename.
+const UNICODE_BODY_MARKER: &str = "needlemarker";
+
+/// A body whose lowercase form is LONGER than the original must not break the
+/// snippet window.
+///
+/// `U+0130` LATIN CAPITAL LETTER I WITH DOT ABOVE lowercases to two chars
+/// ("i" + U+0307), so the lowercased copy is 3 bytes per 2-byte source char.
+/// `window_around` finds the needle by BYTE offset in that longer copy and then
+/// slices the ORIGINAL: with 1000 such chars the found index is 3000 while the
+/// original is only 2012 bytes, so the window start runs past the end of the
+/// haystack and the slice range becomes inverted.
+///
+/// This drives the real seams: a generated file on disk, the real indexing
+/// worker, the encrypted store, and the real query path. The filename is
+/// deliberately neutral so a hit can only come from the extracted body.
+#[test]
+fn snippet_survives_body_whose_lowercase_is_longer_than_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+
+    // 1000 * 2 bytes original, 1000 * 3 bytes lowercased.
+    let body = format!("{}\n{UNICODE_BODY_MARKER}\n", "\u{0130}".repeat(1000));
+    assert!(
+        body.len() < 4 * 1024 * 1024,
+        "fixture must stay under the production text cap"
+    );
+    let file = library.join("unicode.txt");
+    fs::write(&file, &body).unwrap();
+    let original = fs::read(&file).unwrap();
+
+    let state = backend(dir.path());
+    let id = record_id(&library);
+    state.store.add_folder(&id, &library).unwrap();
+    assert_eq!(
+        hefty_search::commands::index_folder_sync(&state, &library).unwrap(),
+        1
+    );
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        original,
+        "indexing must not alter the source bytes"
+    );
+
+    // Real query path: this is where the window is built.
+    let response = hefty_search::commands::search_impl(
+        &state,
+        SearchQuery {
+            query: UNICODE_BODY_MARKER.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let hit = response
+        .results
+        .iter()
+        .find(|r| r.name == "unicode.txt")
+        .unwrap_or_else(|| {
+            panic!(
+                "the body marker must match; got {:?}",
+                response.results.iter().map(|r| &r.name).collect::<Vec<_>>()
+            )
+        });
+
+    // The snippet must be bounded and must actually contain the matched text:
+    // silently returning an empty string would hide the highlight, and returning
+    // the whole body would ignore the bound.
+    assert!(
+        hit.snippet.contains(UNICODE_BODY_MARKER),
+        "the snippet must show the matched needle: {:?}",
+        hit.snippet
+    );
+    assert!(
+        hit.snippet.chars().count() < 400,
+        "the snippet must stay bounded, got {} chars",
+        hit.snippet.chars().count()
+    );
+    // Whatever characters are shown must be intact original characters, never a
+    // split or replacement glyph.
+    assert!(
+        !hit.snippet.contains('\u{FFFD}'),
+        "the snippet must not contain a replacement character: {:?}",
+        hit.snippet
+    );
+}
+
+/// Camera-style and hash names must not decide whether a user-selected image is
+/// searched by its text.
+///
+/// The filename gate in `should_ocr` only matched names like "scan" or
+/// "invoice", so an identical image named `IMG_0042.png` or a hash name was
+/// indexed by metadata alone: `ocr` stayed false, no text was stored, and a
+/// body-text query for a marker that is plainly visible in the pixels returned
+/// nothing. That is a real coverage gap for any user who selects a folder of
+/// camera photos or hashed screenshots, since nothing about the name is
+/// evidence about the content.
+///
+/// This drives the real path: the generated file is copied into the sandbox
+/// under a neutral name, the real indexing worker runs, and the real query path
+/// must find the marker. Nothing is hand-seeded, no network or VLM is involved,
+/// and the helper is the same compiled Swift/Vision binary the app uses.
+#[test]
+#[cfg(target_os = "macos")]
+fn neutral_filename_image_is_ocr_indexed_and_found_by_body_text() {
+    let helper = std::env::var_os(hefty_search::extract::ocr::HELPER_ENV).unwrap_or_else(|| {
+        panic!(
+            "{} was not exported by build.rs, so real Vision OCR cannot run",
+            hefty_search::extract::ocr::HELPER_ENV
+        )
+    });
+    assert!(helper.exists(), "the compiled Vision helper is missing at {}", helper.display());
+
+    let source = ocr_fixture();
+    let original = fs::read(&source).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    // Deliberately uninformative: no "scan", "invoice", "screenshot" or "receipt".
+    let neutral = library.join("IMG_0042.png");
+    fs::copy(&source, &neutral).unwrap();
+    assert_eq!(fs::read(&neutral).unwrap(), original, "the staged copy must preserve original bytes");
+
+    let state = backend(dir.path());
+    let id = record_id(&library);
+    state.store.add_folder(&id, &library).unwrap();
+    assert_eq!(hefty_search::commands::index_folder_sync(&state, &library).unwrap(), 1);
+
+    assert_eq!(fs::read(&neutral).unwrap(), original, "OCR must not alter the image");
+    assert_eq!(fs::read(&source).unwrap(), original, "the checked-in fixture must be untouched");
+
+    // Vision really read the pixels, regardless of what the file is called.
+    let (records, quarantine) = state.store.load_all().unwrap();
+    assert!(quarantine.is_empty(), "a clean pass must quarantine nothing: {quarantine:?}");
+    let record = records
+        .iter()
+        .find(|r| r.secret.name == "IMG_0042.png")
+        .expect("the neutrally named image should have a record");
+    assert!(
+        record.secret.ocr,
+        "a user-selected image must be OCR indexed whatever its filename; a name-based skip is not evidence about content"
+    );
+    assert!(
+        record.secret.text.contains(OCR_IMAGE_MARKER),
+        "the pixels-only marker must be stored: {:?}",
+        record.secret.text
+    );
+
+    // The marker is absent from the filename, so this hit can only be OCR.
+    let response =
+        hefty_search::commands::search_impl(&state, SearchQuery { query: OCR_IMAGE_MARKER.into(), ..Default::default() })
+            .unwrap();
+    let hit = response.results.iter().find(|r| r.name == "IMG_0042.png").unwrap_or_else(|| {
+        panic!(
+            "the visible marker must be findable on a neutral filename; got {:?}",
+            response.results.iter().map(|r| &r.name).collect::<Vec<_>>()
+        )
+    });
+    assert_ne!(
+        hit.match_type,
+        hefty_search::model::MatchType::Filename,
+        "the marker is absent from the filename, so a filename match would mean OCR did not run"
+    );
+    assert!(hit.snippet.to_lowercase().contains(&OCR_IMAGE_MARKER.to_lowercase()));
+
+    // The body-only amount from the same image is findable too.
+    let by_amount =
+        hefty_search::commands::search_impl(&state, SearchQuery { query: "246.80".into(), ..Default::default() }).unwrap();
+    assert!(
+        by_amount.results.iter().any(|r| r.name == "IMG_0042.png"),
+        "a body-only amount read by OCR must be findable; got {:?}",
+        by_amount.results.iter().map(|r| &r.name).collect::<Vec<_>>()
+    );
+}
+
+/// The paired negative control: a real image with no text must yield NO
+/// invented transcript, and no phantom hits for the other image's marker.
+///
+/// This is what proves the positive test is not merely "every image now returns
+/// the marker". Vision is genuinely executed here too; it simply finds no text,
+/// and the record must stay empty rather than being filled from anything.
+#[test]
+#[cfg(target_os = "macos")]
+fn textless_image_gets_no_invented_ocr_text() {
+    let helper = std::env::var_os(hefty_search::extract::ocr::HELPER_ENV).unwrap_or_else(|| {
+        panic!("{} was not exported by build.rs", hefty_search::extract::ocr::HELPER_ENV)
+    });
+    assert!(helper.exists());
+
+    // visual-001.png is a geometric render with no text layer at all.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".local")
+        .join("fixtures")
+        .join("library")
+        .join("visual-001.png");
+    assert!(source.exists(), "missing fixture: {}", source.display());
+    let original = fs::read(&source).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    let neutral = library.join("hash001.png");
+    fs::copy(&source, &neutral).unwrap();
+    assert_eq!(fs::read(&neutral).unwrap(), original);
+
+    let state = backend(dir.path());
+    let id = record_id(&library);
+    state.store.add_folder(&id, &library).unwrap();
+    assert_eq!(hefty_search::commands::index_folder_sync(&state, &library).unwrap(), 1);
+    assert_eq!(fs::read(&neutral).unwrap(), original, "indexing must not alter the image");
+
+    let (records, _) = state.store.load_all().unwrap();
+    let record = &records[0];
+    println!(
+        "textless image: ocr_flag={} text_len={} text={:?}",
+        record.secret.ocr,
+        record.secret.text.len(),
+        record.secret.text
+    );
+    assert!(
+        !record.secret.ocr && record.secret.text.trim().is_empty(),
+        "a textless image must not gain an invented transcript: {:?}",
+        record.secret.text
+    );
+
+    // No phantom hit for the other fixture's marker, which was never in this file.
+    let response =
+        hefty_search::commands::search_impl(&state, SearchQuery { query: OCR_IMAGE_MARKER.into(), ..Default::default() })
+            .unwrap();
+    assert!(
+        !response.results.iter().any(|r| r.name == "hash001.png"),
+        "a marker that was never in the image must not match it"
+    );
+}
