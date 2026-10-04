@@ -192,24 +192,21 @@ describe('scalar-argument envelopes', () => {
 });
 
 /**
- * PENDING CONTRACT, currently failing by design.
+ * `update_settings` partial patch: LANDED and proven natively.
  *
- * `Backend.updateSettings` accepts `Partial<Settings>` but
- * `commands::update_settings(state, settings: Settings)` deserializes a FULL
- * struct with no `#[serde(default)]` on any field. The adapter forwards the
- * partial straight through, so any partial update is rejected by the argument
- * parser before the handler runs.
+ * `commands::update_settings` now takes a typed `SettingsPatch` whose fields are
+ * all optional, so the adapter forwards the partial unchanged and the backend
+ * preserves every omitted value under the settings mutex. Omitted-value
+ * preservation, explicit-`false` handling, the read-only `peopleSupported`
+ * capability, persistence and concurrent-patch atomicity are proven against the
+ * REAL production command wrappers in
+ * scripts/verification/ipc-probe/tests/transport.rs.
  *
- * The fix is NOT a frontend read-modify-write of `get_state` + full merge: that
- * races the backend's authoritative settings and can silently drop a
- * concurrent change. The backend must accept a typed partial patch and apply it
- * atomically under the same lock that owns the settings. That is backend-owned
- * work, tracked in .local/frontend-ipc/handoff.json.
- *
- * This test asserts the required contract so it flips green when the backend
- * lands the typed patch. It is excluded from the passing suite until then.
+ * These two tests are the frontend half of that contract: the adapter must send
+ * only the changed fields, and it must NOT achieve that by fetching
+ * `get_state` and re-sending a full object, which would race the backend.
  */
-describe.skip('update_settings partial patch (backend-owned, pending)', () => {
+describe('update_settings partial patch', () => {
   it('accepts a partial patch under a `settings` key', async () => {
     const [call] = await capture([() => tauriBackend.updateSettings({ theme: 'dark' })]);
 

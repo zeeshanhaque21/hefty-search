@@ -13,7 +13,7 @@ use crate::error::{ErrorKind, HeftyError, Result};
 use crate::indexer::{self, IndexOptions};
 use crate::model::{
     iso8601, AppState, ImageSearchQuery, IndexingState, IndexingStatus, MediaKind, ModelStatus,
-    PreviewDetail, PreviewPayload, PreviewTextKind, SearchQuery, SearchResponse, Settings,
+    PreviewDetail, PreviewPayload, PreviewTextKind, SearchQuery, SearchResponse, SettingsPatch,
 };
 use crate::state::AppState as Backend;
 use crate::store::{RecordState, StoredRecordLite};
@@ -383,16 +383,18 @@ pub async fn prepare_models(state: S<'_>) -> Result<ModelStatus> {
     }
 }
 
-/// Persist settings and return the full authoritative state.
+/// Apply a partial settings patch and return the full authoritative state.
 ///
-/// Unimplemented features are forced off regardless of what the renderer sends.
+/// The renderer sends only the fields the user changed; omitted values are
+/// preserved here rather than in the frontend. Unimplemented features are forced
+/// off regardless of what the renderer sends.
 #[tauri::command]
-pub fn update_settings(state: S<'_>, settings: Settings) -> Result<AppState> {
+pub fn update_settings(state: S<'_>, settings: SettingsPatch) -> Result<AppState> {
     update_settings_impl(&state, settings)
 }
 
 /// Implementation behind `update_settings`.
-pub fn update_settings_impl(state: &Backend, settings: Settings) -> Result<AppState> {
+pub fn update_settings_impl(state: &Backend, settings: SettingsPatch) -> Result<AppState> {
     state.update_settings(settings)?;
     state.app_state()
 }

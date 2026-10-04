@@ -549,6 +549,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn patch_preserves_omitted_values_and_applies_explicit_false() {
+        let base = Settings {
+            theme: ThemeMode::Light,
+            reduced_motion: true,
+            indexing_mode: IndexingMode::Manual,
+            backpack_enabled: true,
+            results_per_group: 200,
+            ..Default::default()
+        };
+        let next = SettingsPatch {
+            theme: Some(ThemeMode::Dark),
+            ..Default::default()
+        }
+        .apply(&base);
+
+        assert_eq!(next.theme, ThemeMode::Dark, "the patched field applies");
+        assert!(next.reduced_motion, "an omitted bool keeps its value");
+        assert_eq!(
+            next.results_per_group, 200,
+            "an omitted number keeps its value"
+        );
+
+        // An explicit false is a value, not an absence. A truthiness merge
+        // would leave this one on.
+        let off = SettingsPatch {
+            backpack_enabled: Some(false),
+            ..Default::default()
+        }
+        .apply(&base);
+        assert!(!off.backpack_enabled, "an explicit false must apply");
+        assert_eq!(
+            off.theme,
+            ThemeMode::Light,
+            "and must not disturb other fields"
+        );
+    }
+
+    #[test]
+    fn patch_never_writes_the_read_only_capability() {
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"peopleEnabled":true,"peopleSupported":true}"#).unwrap();
+        let next = patch.apply(&Settings::default());
+        assert!(
+            !next.people_supported,
+            "a client must not grant itself the capability flag"
+        );
+        assert!(
+            patch.people_supported.is_some(),
+            "the field is accepted, then ignored"
+        );
+    }
+
+    #[test]
+    fn patch_rejects_unknown_and_misspelled_fields() {
+        // A typo must fail loudly rather than appear to succeed.
+        assert!(serde_json::from_str::<SettingsPatch>(r#"{"reduceMotion":true}"#).is_err());
+        assert!(serde_json::from_str::<SettingsPatch>(r#"{"nonsense":1}"#).is_err());
+        // The documented camelCase spelling must work.
+        assert!(
+            serde_json::from_str::<SettingsPatch>(r#"{"reducedMotion":true,"resultsPerGroup":10}"#)
+                .is_ok(),
+            "reducedMotion is the frontend spelling"
+        );
+    }
+
+    #[test]
+    fn patch_uses_camel_case_wire_names() {
+        let p: SettingsPatch = serde_json::from_str(
+            r#"{"theme":"dark","reducedMotion":true,"indexingMode":"manual","backpackEnabled":false,"peopleEnabled":true,"resultsPerGroup":25}"#,
+        )
+        .unwrap();
+        assert_eq!(p.reduced_motion, Some(true));
+        assert_eq!(p.backpack_enabled, Some(false));
+        assert_eq!(p.results_per_group, Some(25));
+        let back = serde_json::to_value(&p).unwrap();
+        assert!(
+            back.get("reducedMotion").is_some(),
+            "must serialize as reducedMotion"
+        );
+    }
+
+    #[test]
     fn search_response_field_names_are_camel_case() {
         let r = SearchResponse {
             query: "cat".into(),

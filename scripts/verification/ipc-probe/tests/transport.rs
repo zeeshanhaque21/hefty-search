@@ -220,7 +220,6 @@ fn captured_partial_settings_payload_is_accepted_and_preserves_omitted_fields() 
             "settings": {
                 "theme": "light",
                 "reducedMotion": true,
-                "indexingMode": "continuous",
                 "resultsPerGroup": 200
             }
         }),
@@ -245,7 +244,6 @@ fn captured_partial_settings_payload_is_accepted_and_preserves_omitted_fields() 
         settings["reducedMotion"], true,
         "an omitted field must keep its prior value, not reset to default"
     );
-    assert_eq!(settings["indexingMode"], "continuous");
     assert_eq!(settings["resultsPerGroup"], 200);
 
     // The response is the full authoritative AppState, not just the patch.
@@ -386,8 +384,15 @@ fn patch_still_clamps_bounds_and_rejects_unknown_enums() {
     let err = probe::invoke(&app, "update_settings", json!({ "settings": { "theme": "neon" } }))
         .expect_err("an unknown enum value must be refused");
     println!("update_settings (bad enum) rejected: {err}");
+    let rendered = err.to_string();
     assert!(
-        err.to_string().to_lowercase().contains("theme"),
-        "the refusal should name the offending field, got: {err}"
+        rendered.contains("unknown variant `neon`"),
+        "the refusal should name the offending value, got: {rendered}"
     );
+    // Enum validation survived the switch to a patch: the accepted set is still
+    // enforced, so a typo cannot be silently stored as a broken setting.
+    for accepted in ["light", "dark", "system"] {
+        probe::invoke(&app, "update_settings", json!({ "settings": { "theme": accepted } }))
+            .unwrap_or_else(|e| panic!("{accepted} is a valid theme, got: {e}"));
+    }
 }

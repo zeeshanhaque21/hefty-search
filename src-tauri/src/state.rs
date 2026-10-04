@@ -9,7 +9,9 @@ use crate::indexer::Progress;
 use crate::inference_bridge::InferenceBridge;
 // The wire type and the backend struct share a name, so the wire type is
 // imported under an explicit alias rather than shadowed.
-use crate::model::{AppState as WireAppState, FolderSummary, IndexingState, Settings};
+use crate::model::{
+    AppState as WireAppState, FolderSummary, IndexingState, Settings, SettingsPatch,
+};
 use crate::search::SearchIndex;
 use crate::store::{QuarantineEntry, Store};
 use serde::{Deserialize, Serialize};
@@ -154,8 +156,20 @@ impl AppState {
         Ok(())
     }
 
-    pub fn update_settings(&self, new: Settings) -> Result<()> {
-        let mut sanitized = new;
+    /// Apply a partial settings patch and persist the result.
+    ///
+    /// Ordering is deliberate and atomic: the whole read-modify-write runs under the
+    /// settings lock, and the file is written BEFORE the in-memory value is
+    /// published. If the write fails, memory still holds the previous valid
+    /// settings rather than a half-applied change, so a disk failure can never leave
+    /// memory and disk disagreeing.
+    ///
+    /// Returns the full settings that were stored.
+    pub fn update_settings(&self, patch: SettingsPatch) -> Result<Settings> {
+        let mut guard = self.settings.lock().expect("settings lock");
+        // Merge under the lock so two concurrent patches cannot read the same
+        // base and lose one side.
+        let mut sanitized = patch.apply(&guard);
         // Unimplemented features cannot be turned on from the UI, and the UI is
         // told so explicitly rather than being left to infer it.
         sanitized.people_enabled = false;
@@ -173,10 +187,11 @@ impl AppState {
             )
             .with_detail(e.to_string())
         })?;
+        // Publish only after the durable write succeeds.
         std::fs::write(&self.settings_path, body)
             .map_err(|e| HeftyError::io("Could not save settings", &self.settings_path, &e))?;
-        *self.settings.lock().expect("settings lock") = sanitized;
-        Ok(())
+        *guard = sanitized.clone();
+        Ok(sanitized)
     }
 
     // ---- folders --------------------------------------------------------
@@ -304,12 +319,12 @@ mod tests {
     #[test]
     fn people_search_cannot_be_enabled_through_settings() {
         let (_d, s) = state();
-        let settings = Settings {
-            people_enabled: true,
-            people_supported: true,
+        let patch = SettingsPatch {
+            people_enabled: Some(true),
+            people_supported: Some(true),
             ..Default::default()
         };
-        s.update_settings(settings).unwrap();
+        s.update_settings(patch).unwrap();
         let out = s.app_state().unwrap().settings;
         assert!(!out.people_enabled, "unimplemented feature must stay off");
         assert!(!out.people_supported);
@@ -321,12 +336,12 @@ mod tests {
         let index = dir.path().join("index");
         {
             let s = AppState::open_for_test(index.clone(), dir.path().join("models"), 42).unwrap();
-            let settings = Settings {
-                reduced_motion: true,
-                theme: crate::model::ThemeMode::Dark,
+            let patch = SettingsPatch {
+                reduced_motion: Some(true),
+                theme: Some(crate::model::ThemeMode::Dark),
                 ..Default::default()
             };
-            s.update_settings(settings).unwrap();
+            s.update_settings(patch).unwrap();
         }
         let s2 = AppState::open_for_test(index, dir.path().join("models"), 42).unwrap();
         let out = s2.app_state().unwrap().settings;

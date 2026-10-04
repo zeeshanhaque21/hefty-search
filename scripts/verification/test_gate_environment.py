@@ -9,6 +9,19 @@ from run_gate import gate_environment
 
 
 class GateEnvironmentTests(unittest.TestCase):
+    def test_real_model_suites_require_explicit_opt_in(self):
+        from run_gate import verification_phases
+
+        for phase in ["inference", "backend"]:
+            regular = verification_phases()[phase]
+            cargo_tests = [command for command in regular if command[:2] == ["cargo", "test"]]
+            self.assertTrue(cargo_tests)
+            self.assertTrue(all("--lib" in command or "--test" in command for command in cargo_tests))
+            self.assertFalse(any("real_models" in command or "backend_semantic_e2e" in command for command in regular))
+        opted_in = verification_phases(include_real_models=True)
+        self.assertTrue(any("real_models" in command for command in opted_in["inference"]))
+        self.assertTrue(any("backend_semantic_e2e" in command for command in opted_in["backend"]))
+
     def test_native_paths_and_temporary_files_are_project_local(self):
         root = Path(__file__).resolve().parents[2]
         artifacts = root / ".local" / "gate-script-tests"

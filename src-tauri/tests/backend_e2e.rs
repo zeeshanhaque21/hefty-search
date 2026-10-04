@@ -9,7 +9,7 @@
 //! directory, so neither the login keychain nor any user index is touched.
 
 use hefty_search::crypto::FixedKeyProvider;
-use hefty_search::model::{SearchQuery, Settings};
+use hefty_search::model::{SearchQuery, SettingsPatch};
 use hefty_search::state::AppState;
 use hefty_search::store::{record_id, Store};
 use std::fs;
@@ -631,18 +631,18 @@ fn settings_round_trip_and_unsupported_features_stay_off() {
     let dir = tempfile::tempdir().unwrap();
     let state = backend(dir.path());
 
-    let settings = Settings {
-        reduced_motion: true,
-        theme: hefty_search::model::ThemeMode::Dark,
-        backpack_enabled: false,
+    let patch = SettingsPatch {
+        reduced_motion: Some(true),
+        theme: Some(hefty_search::model::ThemeMode::Dark),
+        backpack_enabled: Some(false),
         // The renderer tries to switch on an unimplemented feature.
-        people_enabled: true,
-        people_supported: true,
-        results_per_group: 10_000,
+        people_enabled: Some(true),
+        people_supported: Some(true),
+        results_per_group: Some(10_000),
         ..Default::default()
     };
 
-    let app = hefty_search::commands::update_settings_impl(&state, settings).unwrap();
+    let app = hefty_search::commands::update_settings_impl(&state, patch).unwrap();
     assert!(app.settings.reduced_motion);
     assert_eq!(app.settings.theme, hefty_search::model::ThemeMode::Dark);
     assert!(!app.settings.backpack_enabled);

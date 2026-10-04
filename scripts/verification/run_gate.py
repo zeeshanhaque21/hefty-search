@@ -26,10 +26,32 @@ def gate_environment(root: Path) -> dict[str, str]:
     return env
 
 
+def verification_phases(include_real_models: bool = False) -> dict[str, list[list[str]]]:
+    phases = {
+        "frontend": [["pnpm", name] for name in ["typecheck", "lint", "test", "build"]],
+        "inference": [
+            ["cargo", "fmt", "--manifest-path", "crates/inference/Cargo.toml", "--check"],
+            ["cargo", "test", "--manifest-path", "crates/inference/Cargo.toml", "--locked", "--lib", "--test", "unit", "--test", "preprocess", "--test", "url_policy"],
+            ["cargo", "clippy", "--manifest-path", "crates/inference/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings"],
+        ],
+        "backend": [
+            ["cargo", "fmt", "--manifest-path", "src-tauri/Cargo.toml", "--check"],
+            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--lib", "--test", "backend_e2e"],
+            ["cargo", "clippy", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings"],
+        ],
+        "native": [["pnpm", "tauri", "build", "--bundles", "app"]],
+    }
+    if include_real_models:
+        phases["inference"].append(["cargo", "test", "--manifest-path", "crates/inference/Cargo.toml", "--locked", "--test", "real_models", "--", "--test-threads=1", "--nocapture"])
+        phases["backend"].append(["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--test", "backend_semantic_e2e", "--", "--test-threads=1", "--nocapture"])
+    return phases
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--phase", choices=["frontend", "inference", "backend", "native", "all"], default="all")
     parser.add_argument("--timeout", type=int, default=1200)
+    parser.add_argument("--include-real-models", action="store_true", help="Explicitly rerun expensive real-model suites after a representative smoke passes.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -37,20 +59,7 @@ def main() -> None:
     reports = root / "docs" / "verification"
     logs.mkdir(parents=True, exist_ok=False)
     reports.mkdir(parents=True, exist_ok=True)
-    phases = {
-        "frontend": [["pnpm", name] for name in ["typecheck", "lint", "test", "build"]],
-        "inference": [
-            ["cargo", "fmt", "--manifest-path", "crates/inference/Cargo.toml", "--check"],
-            ["cargo", "test", "--manifest-path", "crates/inference/Cargo.toml", "--locked"],
-            ["cargo", "clippy", "--manifest-path", "crates/inference/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings"],
-        ],
-        "backend": [
-            ["cargo", "fmt", "--manifest-path", "src-tauri/Cargo.toml", "--check"],
-            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked"],
-            ["cargo", "clippy", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings"],
-        ],
-        "native": [["pnpm", "tauri", "build", "--bundles", "app"]],
-    }
+    phases = verification_phases(args.include_real_models)
     selected = list(phases) if args.phase == "all" else [args.phase]
     env = gate_environment(root)
     outcomes = []
@@ -81,6 +90,7 @@ def main() -> None:
     report = {
         "startedAtUtc": stamp,
         "scope": "Development checks only; not semantic, OCR, native UI, visual parity, or Windows E2E proof.",
+        "realModelSuitesRequested": args.include_real_models,
         "passed": all(item["exitCode"] == 0 for item in outcomes),
         "checks": outcomes,
     }

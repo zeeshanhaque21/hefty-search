@@ -6,7 +6,8 @@ Date: 2026-10-04.
 
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
-Space Bunny backend integration, inference download hardening, and narrowly owned frontend IPC validation are active with disjoint ownership.
+Required Muse backend/native-transport and downloader reviews are rate-limited, with no verdict or reset time available.
+Disjoint Space Bunny visual-panel, media-extraction, and native namespace correction builds continue.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
 All nine original UI correctness findings now have fresh independent acceptance.
 The final folder-scope repair passed coordinator-run development checks with 151 tests and independent Muse scope review.
@@ -22,15 +23,19 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
-| Tauri backend and encrypted index | 154 unit, 13 integration and real OCR/visual retrieval reported; atomic settings patch active | Space Bunny backend |
-| Portable local inference and verified model setup | Independent core PASS; HTTPS host/redirect hardening active | Space Bunny inference |
-| Integration and native macOS validation | Native IPC envelope reproduction active; real app validation pending | Space Bunny IPC / Coordinator |
-| Audio/video and remaining feature parity | Pending core slice | Subsequent builders |
+| Tauri backend and encrypted index | 158 unit, 13 integration and real OCR/visual retrieval reported; independent review rate-limited | Muse backend critic |
+| Portable local inference and verified model setup | Independent core PASS; download hardening green in builder checks; fresh critic rate-limited | Muse download critic |
+| Integration and native macOS validation | 14 production-wrapper tests reported; namespace correction active; app validation pending | Space Bunny / Coordinator |
+| Audio/video extraction | Real local ASR and timestamped frame slice active; backend integration later | Space Bunny media |
+| Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
+| Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
 | Windows runtime validation | Explicitly deferred by user | Later validation |
 
 Real semantic indexing/search has passed in builder execution, but independent backend acceptance and a launched native app remain open.
 No visual parity or Windows runtime pass is claimed.
+The native inspection preflight found the macOS console locked; details and the user-unlock requirement are in docs/verification/013-desktop-inspection-preflight.md.
+Review capacity and the namespace correction assignment are recorded in docs/verification/016-review-capacity-blocker.md.
 
 ## Backend handoff
 
@@ -44,6 +49,7 @@ A fresh worker is proving the integration slice and adding OCR/semantic retrieva
 The subsequent core handoff passed 154 unit tests, 13 integration tests including real Vision OCR, and one actual visual-model index/query test.
 Persistent logs, measured scope, and remaining limits are recorded in docs/verification/012-backend-real-indexing.md.
 The same worker is now repairing the partial-settings rejection proven by the native transport probe before fresh independent backend review.
+The atomic settings repair subsequently passed builder checks and is now in fresh independent backend review, with evidence in docs/verification/014-settings-patch-handoff.md.
 
 ## Inference handoff
 
@@ -54,6 +60,8 @@ This is not yet a native semantic-search pass.
 Fresh Muse independently passed the inference core, including real NASA photo ranking, document query checks, verified model digests, 29 unit/preprocessing tests, seven real-model tests, and clippy.
 The executed evidence and remaining download-policy hardening are recorded in docs/verification/009-independent-inference.md.
 The first hardening attempt left failing tests and unverified edits; a fresh worker is finishing the bounded security gate as recorded in docs/verification/010-download-hardening-wip.md.
+That bounded handoff is now green in builder execution, including a real pinned tokenizer download and zero-contact unsafe redirect test; fresh independent review remains active.
+Its evidence boundary is recorded in docs/verification/015-download-hardening-handoff.md.
 
 ## Frontend gate and independent review
 
