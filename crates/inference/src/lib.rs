@@ -17,10 +17,14 @@ mod download;
 mod engine;
 mod error;
 mod hash;
+#[cfg(target_os = "macos")]
+mod hw_sha256;
 pub mod manifest;
 pub mod preprocess;
 #[cfg(test)]
 mod profile;
+#[cfg(test)]
+mod profile_tests;
 mod session;
 mod types;
 pub mod url_policy;

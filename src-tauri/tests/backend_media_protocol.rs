@@ -10,18 +10,36 @@ use hefty_search::state::AppState;
 use hefty_search::store::{OccurrenceSecret, RecordMeta, RecordSecret, RecordState};
 use std::path::{Path, PathBuf};
 
-/// A real source file with real, non-uniform bytes so a returned range can be
-/// compared against the original.
+/// The real, codec-validated WAV from `.local/media-fixture`, copied into the
+/// test's own scratch library and never modified at the source.
+///
+/// The previous fixture wrote 4096 pseudo-random bytes into a `.wav` name. That
+/// is fine for a byte-range unit test but it is not a playable file, so it could
+/// never demonstrate that this protocol serves real media. This copies the
+/// actual fixture and asserts byte equality against the untouched original, so
+/// the source is provably intact and the served bytes are provably the source.
+const FIXTURE: &str = "audio-001.wav";
+const FIXTURE_SIZE: usize = 280_444;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("src-tauri has a parent")
+        .to_path_buf()
+}
+
+/// Copy the real WAV into `library` and return `(file path, original bytes)`.
 fn write_wav(library: &Path) -> (PathBuf, Vec<u8>) {
     std::fs::create_dir_all(library).unwrap();
-    let mut bytes = Vec::with_capacity(4096);
-    for i in 0..4096u32 {
-        bytes.push((i.wrapping_mul(37) % 251) as u8);
-    }
-    let path = library.join("clip.wav");
-    std::fs::write(&path, &bytes).unwrap();
-    let read = std::fs::read(&path).unwrap();
-    (path, read)
+    let original = std::fs::read(repo_root().join(".local/media-fixture").join(FIXTURE))
+        .expect("the media fixture must exist");
+    assert_eq!(original.len(), FIXTURE_SIZE, "fixture size drifted from the manifest");
+    assert_eq!(&original[0..4], b"RIFF");
+    assert_eq!(&original[8..12], b"WAVE");
+    let path = library.join(FIXTURE);
+    std::fs::write(&path, &original).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original, "the copy must be byte-identical");
+    (path, original)
 }
 
 fn audio_meta(size: i64) -> RecordMeta {
@@ -37,7 +55,7 @@ fn audio_meta(size: i64) -> RecordMeta {
 fn audio_secret(path: &str, duration: f64, size: i64) -> RecordSecret {
     RecordSecret {
         path: path.to_string(),
-        name: "clip.wav".into(),
+        name: FIXTURE.into(),
         extension: "wav".into(),
         text: String::new(),
         width: None,
@@ -48,14 +66,20 @@ fn audio_secret(path: &str, duration: f64, size: i64) -> RecordSecret {
     }
 }
 
+/// Seed one indexed record for a REAL FILE inside the selected `library`.
+///
+/// The stored path is the file's canonical path, which is what the indexer
+/// actually writes. Storing the library DIRECTORY instead is the bug this file
+/// previously had: the protocol correctly refused it as "not a regular file", so
+/// every valid id 404'd while the range parser and the URL encoder passed.
 fn seeded(dir: &Path, library: &Path, size: i64) -> (AppState, String) {
     let state = AppState::open_for_test(dir.join("index"), dir.join("models"), 0xED).unwrap();
     state.store.add_folder("rfolder", &library).unwrap();
-    let canonical = library.canonicalize().unwrap();
-    let rid = hefty_search::store::record_id(&canonical);
+    let file = library.join(FIXTURE).canonicalize().unwrap();
+    let rid = hefty_search::store::record_id(&file);
     state
         .store
-        .upsert_record(&rid, &audio_meta(size), &audio_secret(canonical.to_str().unwrap(), 8.76, size), None, None)
+        .upsert_record(&rid, &audio_meta(size), &audio_secret(file.to_str().unwrap(), 8.76, size), None, None)
         .unwrap();
     state
         .store
@@ -78,8 +102,8 @@ fn seeded(dir: &Path, library: &Path, size: i64) -> (AppState, String) {
 fn media_url_percent_encodes_the_timed_id_so_no_fragment_is_lost() {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("library");
-    let (_, _) = write_wav(&library);
-    let (state, rid) = seeded(dir.path(), &library, 4096);
+    let (_, original) = write_wav(&library);
+    let (state, rid) = seeded(dir.path(), &library, original.len() as i64);
 
     let occ_id = hefty_search::store::Store::occurrence_id(&rid, 0);
     assert!(occ_id.contains('#'), "the fixture id must contain the separator");
@@ -123,7 +147,7 @@ fn protocol_serves_the_real_source_bytes_for_an_indexed_id() {
     let url = hefty_search::media::media_url(&occ_id);
 
     // Full GET: 200 with the entire file, byte-for-byte.
-    let resp = hefty_search::media::serve_media(&state, &req("GET", &url, None));
+    let resp = hefty_search::media::serve_media(&state.store, &req("GET", &url, None));
     assert_eq!(resp.status().as_u16(), 200);
     assert_eq!(resp.body(), &original[..], "the body must be the real source bytes");
     assert_eq!(
@@ -133,13 +157,13 @@ fn protocol_serves_the_real_source_bytes_for_an_indexed_id() {
     );
 
     // HEAD: metadata only, truthful length, and no body.
-    let head = hefty_search::media::serve_media(&state, &req("HEAD", &url, None));
+    let head = hefty_search::media::serve_media(&state.store, &req("HEAD", &url, None));
     assert_eq!(head.status().as_u16(), 200);
     assert!(head.body().is_empty(), "HEAD must not return a body");
     assert_eq!(header(&head, "content-length").as_deref(), Some(original.len().to_string().as_str()));
 
     // A bounded range: 206 with a correct Content-Range and exactly those bytes.
-    let range = hefty_search::media::serve_media(&state, &req("GET", &url, Some("bytes=0-63")));
+    let range = hefty_search::media::serve_media(&state.store, &req("GET", &url, Some("bytes=0-63")));
     assert_eq!(range.status().as_u16(), 206);
     assert_eq!(range.body(), &original[0..64], "the range body must equal the original slice");
     assert_eq!(
@@ -211,12 +235,12 @@ fn oversized_source_is_refused_rather_than_truncated() {
         s
     };
     let big_url = hefty_search::media::media_url(&id);
-    let resp = hefty_search::media::serve_media(&state2, &req("GET", &big_url, None));
+    let resp = hefty_search::media::serve_media(&state2.store, &req("GET", &big_url, None));
     assert_eq!(resp.status().as_u16(), 413, "an oversized body must fail truthfully, not truncate");
 
     // The normal small file still works, so the cap did not break it.
     assert_eq!(
-        hefty_search::media::serve_media(&state, &req("GET", &url, None)).status().as_u16(),
+        hefty_search::media::serve_media(&state.store, &req("GET", &url, None)).status().as_u16(),
         200
     );
 }
@@ -227,41 +251,41 @@ fn oversized_source_is_refused_rather_than_truncated() {
 fn protocol_refuses_untrusted_requests_without_leaking_paths() {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("library");
-    let (_, _) = write_wav(&library);
-    let (state, rid) = seeded(dir.path(), &library, 4096);
+    let (_, original) = write_wav(&library);
+    let (state, rid) = seeded(dir.path(), &library, original.len() as i64);
 
     // An invented id that is well formed but unknown.
     let ghost = hefty_search::media::media_url(&hefty_search::store::Store::occurrence_id("r0000000000000000", 0));
     assert_eq!(
-        hefty_search::media::serve_media(&state, &req("GET", &ghost, None)).status().as_u16(),
+        hefty_search::media::serve_media(&state.store, &req("GET", &ghost, None)).status().as_u16(),
         404
     );
 
     // An occurrence ordinal that does not exist.
     let oob = hefty_search::media::media_url(&hefty_search::store::Store::occurrence_id(&rid, 9999));
     assert_eq!(
-        hefty_search::media::serve_media(&state, &req("GET", &oob, None)).status().as_u16(),
+        hefty_search::media::serve_media(&state.store, &req("GET", &oob, None)).status().as_u16(),
         404
     );
 
     // A hostile id cannot be smuggled through the URL.
     for bad in ["..%2F..%2Fetc%2Fpasswd", "r1%23-1", "%00", "a%2Fb"] {
         let e = hefty_search::media::serve_media(
-            &state,
+            &state.store,
             &req("GET", &format!("hefty-media://localhost/{bad}"), None),
         );
         let status = e.status().as_u16();
         assert!(status == 400 || status == 404, "{bad:?} -> {status}");
         let leaked = String::from_utf8_lossy(e.body()).to_string();
         assert!(
-            !leaked.contains("/library") && !leaked.contains("/tmp") && !leaked.contains("clip.wav"),
+            !leaked.contains("/library") && !leaked.contains("/tmp") && !leaked.contains(FIXTURE),
             "an error body leaked a path: {leaked}"
         );
     }
 
     // A wrong host or scheme is not this protocol.
     for target in ["hefty-media://evil.example/r1", "http://localhost/r1", "hefty-media://localhost/"] {
-        let e = hefty_search::media::serve_media(&state, &req("GET", target, None));
+        let e = hefty_search::media::serve_media(&state.store, &req("GET", target, None));
         let status = e.status().as_u16();
         assert!(status == 400 || status == 404, "{target} -> {status}");
     }
@@ -269,13 +293,13 @@ fn protocol_refuses_untrusted_requests_without_leaking_paths() {
     // After the folder is removed the bytes are no longer served.
     let ok_url = hefty_search::media::media_url(&hefty_search::store::Store::occurrence_id(&rid, 0));
     assert_eq!(
-        hefty_search::media::serve_media(&state, &req("GET", &ok_url, None)).status().as_u16(),
+        hefty_search::media::serve_media(&state.store, &req("GET", &ok_url, None)).status().as_u16(),
         200
     );
     hefty_search::commands::remove_folder_impl(&state, "rfolder".to_string()).unwrap();
     state.refresh_index().unwrap();
     assert_eq!(
-        hefty_search::media::serve_media(&state, &req("GET", &ok_url, None)).status().as_u16(),
+        hefty_search::media::serve_media(&state.store, &req("GET", &ok_url, None)).status().as_u16(),
         404,
         "removing the folder must revoke byte serving"
     );
@@ -291,12 +315,114 @@ fn served_ranges_match_the_original_bytes_exactly() {
     let (state, rid) = seeded(dir.path(), &library, original.len() as i64);
     let url = hefty_search::media::media_url(&hefty_search::store::Store::occurrence_id(&rid, 0));
 
-    for (hdr, start, end) in [("bytes=0-63", 0usize, 64usize), ("bytes=4000-", 4000, 4096), ("bytes=-16", 4080, 4096)] {
-        let r = hefty_search::media::serve_media(&state, &req("GET", &url, Some(hdr)));
+    let n = original.len();
+    for (hdr, start, end) in [
+        ("bytes=0-63", 0usize, 64usize),
+        ("bytes=4000-", 4000, 4096),
+        ("bytes=-16", n - 16, n),
+        ("bytes=0-", 0, n),
+    ] {
+        let r = hefty_search::media::serve_media(&state.store, &req("GET", &url, Some(hdr)));
         assert_eq!(r.status().as_u16(), 206, "{hdr}");
         assert_eq!(r.body(), &original[start..end], "{hdr} body must equal the original slice");
+        assert_eq!(
+            header(&r, "content-range").as_deref(),
+            Some(format!("bytes {}-{}/{}", start, end - 1, n).as_str()),
+            "{hdr} must report the exact range"
+        );
     }
+
+    // An unsatisfiable range is refused with the file's real length.
+    let unsat = hefty_search::media::serve_media(&state.store, &req("GET", &url, Some("bytes=99999999-")));
+    assert_eq!(unsat.status().as_u16(), 416);
+    assert_eq!(
+        header(&unsat, "content-range").as_deref(),
+        Some(format!("bytes */{n}").as_str())
+    );
+
+    // Malformed and multi-range are refused rather than guessed at.
+    for bad in ["bytes=abc", "bytes=10-5", "bytes=0-1,3-4"] {
+        let r = hefty_search::media::serve_media(&state.store, &req("GET", &url, Some(bad)));
+        assert!(
+            r.status().as_u16() == 400 || r.status().as_u16() == 416,
+            "{bad:?} -> {}",
+            r.status().as_u16()
+        );
+    }
+
+    // Only GET and HEAD. Anything else is refused, and no CORS header is present
+    // on any response.
+    let post = hefty_search::media::serve_media(&state.store, &req("POST", &url, None));
+    assert_eq!(post.status().as_u16(), 405);
+    for resp in [
+        hefty_search::media::serve_media(&state.store, &req("GET", &url, None)),
+        post,
+    ] {
+        for name in ["access-control-allow-origin", "access-control-allow-headers"] {
+            assert!(
+                header(&resp, name).is_none(),
+                "{name} must never be emitted: it can only widen access"
+            );
+        }
+    }
+
+    // An Origin naming something else is refused; our own origin is not refused
+    // for that reason alone.
+    let hostile = hefty_search::media::serve_media(
+        &state.store,
+        &req("GET", &url, None).map(|mut r| {
+            r.headers_mut().insert("origin", "https://evil.example".parse().unwrap());
+            r
+        }),
+    );
+    assert_eq!(hostile.status().as_u16(), 403);
+    assert_eq!(
+        hefty_search::media::serve_media(
+            &state.store,
+            &req("GET", &url, None).map(|mut r| {
+                r.headers_mut().insert("origin", "tauri://localhost".parse().unwrap());
+                r
+            })
+        )
+        .status()
+        .as_u16(),
+        200
+    );
     assert_eq!(std::fs::read(&source).unwrap(), original, "serving must not modify the source");
+}
+
+/// The fixture bug must stay fixed: a record whose stored path is the library
+/// DIRECTORY is refused, because that guard is what denied it before. Fixing the
+/// fixture must not have weakened the guard.
+#[test]
+fn a_record_pointing_at_a_directory_is_still_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (_, original) = write_wav(&library);
+    let state = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    state.store.add_folder("rfolder", &library).unwrap();
+    let canonical = library.canonicalize().unwrap();
+    let rid = hefty_search::store::record_id(&canonical);
+    state
+        .store
+        .upsert_record(
+            &rid,
+            &audio_meta(original.len() as i64),
+            &audio_secret(canonical.to_str().unwrap(), 8.76, original.len() as i64),
+            None,
+            None,
+        )
+        .unwrap();
+    state.refresh_index().unwrap();
+
+    let url = hefty_search::media::media_url(&rid);
+    let r = hefty_search::media::serve_media(&state.store, &req("GET", &url, None));
+    assert_eq!(
+        r.status().as_u16(),
+        404,
+        "a directory must never be served as media"
+    );
+    assert!(r.body().is_empty(), "a refusal must carry no bytes");
 }
 
 // ---- small helpers -------------------------------------------------------

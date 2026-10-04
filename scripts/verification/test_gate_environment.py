@@ -15,6 +15,24 @@ class GateEnvironmentTests(unittest.TestCase):
         commands = verification_phases()["backend"]
         self.assertTrue(any("namespace" in command for command in commands if command[:2] == ["cargo", "test"]))
 
+    def test_backend_gate_keeps_cheap_media_regressions_enabled(self):
+        from run_gate import verification_phases
+
+        commands = verification_phases()["backend"]
+        for target in ["backend_media_actions", "backend_media_protocol"]:
+            self.assertTrue(any(target in command for command in commands), target)
+        for case in ["occurrences_are_encrypted_survive_reopen_and_cascade", "reindex_replaces_occurrences_instead_of_duplicating_them"]:
+            self.assertTrue(any("backend_media_e2e" in command and case in command and "--exact" in command for command in commands), case)
+        self.assertFalse(any("backend_media_profile" in command for command in commands))
+
+    def test_real_media_recognition_requires_explicit_opt_in(self):
+        from run_gate import verification_phases
+
+        regular = verification_phases()["backend"]
+        self.assertFalse(any("backend_media_e2e" in command and "real_" in command for command in regular))
+        opted_in = verification_phases(include_real_models=True)["backend"]
+        self.assertTrue(any("backend_media_e2e" in command and "real_" in command and "--test-threads=1" in command for command in opted_in))
+
     def test_real_model_suites_require_explicit_opt_in(self):
         from run_gate import verification_phases
 

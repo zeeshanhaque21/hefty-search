@@ -62,13 +62,52 @@ pub fn run() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(default_model_root);
 
+    // Opened before the builder so the media protocol handler can hold its own
+    // `Arc<Store>`. Tauri state is only borrowable from the event loop, and the
+    // handler does blocking file IO on a bounded worker, so it must not borrow
+    // across that boundary.
+    let backend = AppState::open(index_dir, model_root)
+        .unwrap_or_else(|e| panic!("failed to open the index: {}", describe_error(&e)));
+    let media_store = backend.store.clone();
+
     tauri::Builder::default()
         // Native folder picker. The renderer receives only paths the user chose
         // in this dialog, and the backend re-canonicalizes them.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Bounded, in-process byte serving for indexed media. No port is opened
+        // and no daemon is spawned: the webview asks for an opaque id and the
+        // handler re-resolves it against the encrypted store and the live root
+        // list on every request. The request is answered from a bounded worker
+        // pool, so a media element opening several range requests cannot block
+        // the webview event loop.
+        .register_asynchronous_uri_scheme_protocol(media::MEDIA_SCHEME, move |ctx, request, responder| {
+            let store = media_store.clone();
+            // `tauri::async_runtime::spawn_blocking` would be the natural
+            // choice, but a plain thread is used so the amount of concurrent
+            // work is bounded by `MAX_CONCURRENT_MEDIA_REQUESTS` inside
+            // `serve_media`, rather than by a runtime's unbounded task queue.
+            std::thread::Builder::new()
+                .name("hefty-media".into())
+                .spawn(move || {
+                    // A panic in the resolver must not take the app down; the
+                    // webview gets a bounded error instead of a dead protocol.
+                    let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        media::serve_media(&store, &request)
+                    }))
+                    .unwrap_or_else(|_| {
+                        tauri::http::Response::builder()
+                            .status(503)
+                            .header("Content-Type", "text/plain; charset=utf-8")
+                            .body(b"That file could not be read.".to_vec())
+                            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                    });
+                    let _ = ctx;
+                    responder.respond(response);
+                })
+                .map(|_| ())
+        })
         .setup(move |app| {
-            let backend = AppState::open(index_dir.clone(), model_root.clone())?;
             app.manage(backend);
             window::install(app.handle())?;
             Ok(())

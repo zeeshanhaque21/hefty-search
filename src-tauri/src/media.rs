@@ -378,12 +378,53 @@ pub const MAX_CHUNK_BYTES: usize = 1024 * 1024;
 ///
 /// The URL carries the id and nothing else: no path, no file name, no directory.
 ///
-/// The host is `localhost`, which is what Tauri's `convertFileSrc(id,
-/// "hefty-media")` produces on macOS and Linux; on Windows the same helper
-/// yields `http://hefty-media.localhost/...`. The renderer should prefer
-/// `convertFileSrc` and treat this string as the canonical form.
+/// The host is platform accurate, matching what Tauri's webview actually
+/// resolves. macOS, iOS and Linux serve a custom scheme under
+/// `<scheme>://localhost/...`; Windows and Android map the same scheme to
+/// `http://<scheme>.localhost/...` unless `use_https_scheme` is set. Producing
+/// the platform's own form means the producer never hands the renderer a URL the
+/// webview cannot resolve, instead of only accepting the mapped form on decode.
+#[cfg(not(windows))]
 pub fn media_url(result_id: &str) -> String {
     format!("{MEDIA_SCHEME}://localhost/{}", encode_media_id(result_id))
+}
+
+/// Windows and Android map the custom scheme onto an `http(s)` localhost host.
+#[cfg(windows)]
+pub fn media_url(result_id: &str) -> String {
+    format!("http://{MEDIA_SCHEME}.localhost/{}", encode_media_id(result_id))
+}
+
+/// How many media requests may be in flight at once.
+///
+/// A media element opens several concurrent range requests, so this is a small
+/// pool rather than a single slot. The cap bounds the number of open file
+/// handles and in-flight buffers this process can hold on the renderer's behalf.
+pub const MAX_CONCURRENT_MEDIA_REQUESTS: usize = 4;
+
+/// Origins allowed to request media bytes.
+///
+/// A media element normally sends no `Origin` at all, so absence is accepted.
+/// When one IS sent it must name this app's own webview origin or the dev server,
+/// and nothing else. No `Access-Control-Allow-Origin` is ever emitted, so this
+/// allowlist can only ever narrow access; it can never be used to grant it.
+pub const APPROVED_MEDIA_ORIGINS: &[&str] = &[
+    // macOS / iOS / Linux custom-scheme webview.
+    "tauri://localhost",
+    "https://tauri.localhost",
+    "http://tauri.localhost",
+    // The media scheme's own origin.
+    "hefty-media://localhost",
+    "http://hefty-media.localhost",
+    "https://hefty-media.localhost",
+    // The dev server named in tauri.conf.json.
+    "http://127.0.0.1:1420",
+    "http://localhost:1420",
+];
+
+/// Whether an `Origin` header value, if present, is one of ours.
+pub fn origin_is_approved(origin: &str) -> bool {
+    APPROVED_MEDIA_ORIGINS.iter().any(|o| o.eq_ignore_ascii_case(origin))
 }
 
 /// Extract the opaque id from a media URL, or `None` if it is not one.
@@ -568,6 +609,15 @@ impl MediaHttpError {
     }
 }
 
+/// Whether an id is exactly the bare record-id shape the store mints.
+///
+/// Record ids are `r` followed by lowercase hex. Anything else, including a
+/// string that merely contains one, is refused rather than trimmed.
+fn is_plain_record_id(id: &str) -> bool {
+    let Some(hex) = id.strip_prefix('r') else { return false };
+    hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Content types this protocol will serve.
 ///
 /// Derived from the indexed media kind and extension. Documents, executables and
@@ -595,6 +645,35 @@ fn content_type_for(kind: crate::model::MediaKind, ext: &str) -> Option<&'static
     }
 }
 
+/// In-flight permits. A media element opens several range requests at once, so
+/// this caps concurrency at a small pool instead of one slot, while still
+/// bounding open file handles and buffered bytes.
+static MEDIA_INFLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Take one of the [`MAX_CONCURRENT_MEDIA_REQUESTS`] permits.
+///
+/// A permit is taken BEFORE any work starts and dropped when the response is
+/// built, so a request never runs unbounded work off the webview's event loop.
+/// Refusal is immediate and truthful rather than queued without limit.
+fn try_acquire_permit() -> Option<MediaPermit> {
+    use std::sync::atomic::Ordering;
+    MEDIA_INFLIGHT
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < MAX_CONCURRENT_MEDIA_REQUESTS).then_some(n + 1)
+        })
+        .ok()
+        .map(|_| MediaPermit(std::sync::atomic::Ordering::Release))
+}
+
+/// Releases its permit on drop, including on the error paths.
+struct MediaPermit(std::sync::atomic::Ordering);
+
+impl Drop for MediaPermit {
+    fn drop(&mut self) {
+        MEDIA_INFLIGHT.fetch_sub(1, self.0);
+    }
+}
+
 /// Serve one media request. Pure: no Tauri runtime, no globals.
 ///
 /// This is the whole security boundary. On every single request it re-resolves
@@ -604,20 +683,32 @@ fn content_type_for(kind: crate::model::MediaKind, ext: &str) -> Option<&'static
 /// filesystem path, so a crafted id cannot address a file the store did not
 /// index. Removing the folder or losing the key therefore revokes byte serving
 /// immediately, with no cached state to go stale.
+///
+/// It takes the [`crate::store::Store`] rather than the whole `AppState` so the
+/// registered handler can hold one `Arc<Store>` and move it onto its own bounded
+/// worker, with no borrow of Tauri state escaping onto another thread.
 pub fn serve_media(
-    state: &crate::state::AppState,
+    store: &crate::store::Store,
     req: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
-    match try_serve(state, req) {
+    match try_serve(store, req) {
         Ok(resp) => resp,
         Err(e) => error_response(&e),
     }
 }
 
 fn try_serve(
-    state: &crate::state::AppState,
+    store: &crate::store::Store,
     req: &tauri::http::Request<Vec<u8>>,
 ) -> Result<tauri::http::Response<Vec<u8>>, MediaHttpError> {
+    // Take a permit before doing anything. Over the cap the request is refused
+    // truthfully instead of piling work onto the event loop.
+    let _permit = try_acquire_permit().ok_or_else(|| MediaHttpError {
+        status: 503,
+        message: "Too many media requests are in flight. Retry in a moment.".into(),
+        content_range: None,
+    })?;
+
     // GET and HEAD only. No POST, no OPTIONS, no method override.
     let method = req.method();
     if method != tauri::http::Method::GET && method != tauri::http::Method::HEAD {
@@ -625,16 +716,42 @@ fn try_serve(
     }
     let is_head = method == tauri::http::Method::HEAD;
 
-    let Some(url) = Some(req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("")).filter(|u| !u.is_empty()) else {
-        return Err(MediaHttpError::bad_request("Malformed request URI."));
-    };
-    // A query string has no meaning here and is a smuggling vector.
-    if url.contains('?') {
-        return Err(MediaHttpError::bad_request("This endpoint takes no query parameters."));
+    // An Origin header, when the webview sends one, must name this app. No
+    // CORS header is ever emitted, so this narrows access and never grants it.
+    if let Some(origin) = req.headers().get("origin") {
+        let value = origin.to_str().unwrap_or("");
+        if !origin_is_approved(value) {
+            return Err(MediaHttpError {
+                status: 403,
+                message: "That origin is not allowed to read media.".into(),
+                content_range: None,
+            });
+        }
     }
-    let id = decode_media_id_from_url(url).ok_or_else(|| MediaHttpError::not_found())?;
 
-    let (path, ext, kind) = resolve_media_source(state, &id).ok_or_else(MediaHttpError::not_found)?;
+    // The URI arrives in two shapes depending on the platform: a full URI with
+    // scheme and host, or a bare path. Accept exactly those two, and nothing
+    // else, so an unexpected authority cannot slip through.
+    let full = req.uri().to_string();
+    let bare_path = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("");
+    let id = if !full.contains("://") {
+        // Bare path form: it must be a single segment under the media scheme.
+        if full.contains('?') {
+            return Err(MediaHttpError::bad_request("This endpoint takes no query parameters."));
+        }
+        decode_media_id_from_url(&format!("{MEDIA_SCHEME}://localhost/{}", full.trim_start_matches('/')))
+            .or_else(|| decode_media_id_from_url(&format!("{MEDIA_SCHEME}://localhost/{full}")))
+    } else {
+        // A query string has no meaning here and is a smuggling vector.
+        if full.contains('?') {
+            return Err(MediaHttpError::bad_request("This endpoint takes no query parameters."));
+        }
+        decode_media_id_from_url(&full)
+    };
+    let _ = bare_path;
+    let id = id.ok_or_else(MediaHttpError::not_found)?;
+
+    let (path, ext, kind) = resolve_media_source(store, &id).ok_or_else(MediaHttpError::not_found)?;
 
     let ct = content_type_for(kind, &ext)
         .ok_or_else(|| MediaHttpError { status: 415, message: "This file type is not served for playback.".into(), content_range: None })?;
@@ -719,11 +836,21 @@ fn read_bounded(path: &std::path::Path, start: usize, end: usize) -> Result<Vec<
 /// The path comes from the encrypted record and is then re-validated against the
 /// CURRENT selected roots, which is what makes folder removal revoke serving.
 fn resolve_media_source(
-    state: &crate::state::AppState,
+    store: &crate::store::Store,
     id: &str,
 ) -> Option<(std::path::PathBuf, String, crate::model::MediaKind)> {
-    let (record_id, ordinal) = crate::commands::split_occurrence_id_for_protocol(id)?;
-    let (records, _) = state.store.load_all().ok()?;
+    // Both shapes are valid here: a timed occurrence id, and a plain record id
+    // for a whole-file preview. The occurrence is only required when the id
+    // actually names one.
+    let split = crate::commands::split_occurrence_id_for_protocol(id);
+    let record_id = match &split {
+        Some((rid, _)) => rid.clone(),
+        // A bare record id is only accepted if it is exactly a record id, so a
+        // malformed id cannot fall through to "the whole file".
+        None if is_plain_record_id(id) => id.to_string(),
+        None => return None,
+    };
+    let (records, _) = store.load_all().ok()?;
     let record = records.into_iter().find(|r| r.id == record_id)?;
     // Only a currently indexed, non-quarantined record may serve bytes.
     if record.meta.state != crate::store::RecordState::Indexed {
@@ -732,15 +859,18 @@ fn resolve_media_source(
     if !matches!(record.meta.kind, crate::model::MediaKind::Audio | crate::model::MediaKind::Video) {
         return None;
     }
-    // The occurrence must exist and belong to this record.
-    let (occurrences, _) = state.store.load_occurrences().ok()?;
-    let occ = occurrences.iter().find(|o| o.record_id == record_id && o.ordinal == ordinal)?;
-    if !occ.start_seconds.is_finite() {
-        return None;
+    // When the id names an occurrence, that occurrence must exist, belong to
+    // this record, and carry a finite timestamp.
+    if let Some((_, ordinal)) = &split {
+        let (occurrences, _) = store.load_occurrences().ok()?;
+        let occ = occurrences.iter().find(|o| o.record_id == record_id && o.ordinal == *ordinal)?;
+        if !occ.start_seconds.is_finite() {
+            return None;
+        }
     }
     // Re-resolve against the live root list: this is the check that makes a
     // removed folder, a swapped symlink, or a moved file stop serving.
-    let roots = state.roots().ok()?;
+    let roots: Vec<std::path::PathBuf> = store.folders().ok()?.into_iter().map(|(_, p)| p).collect();
     let path = crate::actions::resolve_indexed(&record.secret.path, &roots).ok()?;
     Some((path, record.secret.extension.to_ascii_lowercase(), record.meta.kind))
 }

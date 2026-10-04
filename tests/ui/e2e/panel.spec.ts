@@ -55,9 +55,10 @@ test('panel searches, narrows, previews and dismisses', async ({ page }) => {
   const photos = page.getByRole('listbox', { name: 'Images' });
   await expect(photos).toBeVisible();
   await expect(photos.getByRole('option').first()).toBeVisible();
-  // The count lives behind the Details disclosure, so open it rather than
-  // dropping the assertion.
+  // The count lives behind the filter row's nested disclosure, so open it rather
+  // than dropping the assertion.
   await openFilters(page);
+  await page.getByText('Count, status and shortcuts').click();
   await expect(page.getByText(/^\d+ matches$/)).toBeVisible();
 
   await page.screenshot({ path: '.local/e2e-results.png' });

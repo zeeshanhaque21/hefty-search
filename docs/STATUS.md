@@ -6,7 +6,7 @@ Date: 2026-10-04.
 
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
-Required Muse backend/native-transport and downloader reviews are rate-limited, with no verdict or reset time available.
+Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
 Disjoint Space Bunny native-viewport, media-protocol, and inference-load diagnosis lanes continue.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
@@ -26,13 +26,13 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Round three: builder 174 tests + five E2E; coordinator native-size filter test fails; fit repair active | Space Bunny UI / blocked Muse |
+| Frontend and desktop search UX | Coordinator 174 tests + eight E2E pass; expanded metadata clips results in new regression; repair active | Space Bunny UI / blocked Muse |
 | Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
-| Timestamped media indexing/search | Real timed retrieval and resolver/preview repair reported; bounded media URI handler active | Space Bunny backend |
-| Model loading latency | Measured 256-second load plus unattributed teardown cost; bounded stage diagnosis active | Space Bunny inference |
+| Timestamped media indexing/search | Timed retrieval/resolver repair reported; URI success path fails; fresh diagnostic spike active | Space Bunny backend |
+| Model loading latency | Builder release candidate reports 5.3-second load; macOS digest FFI and app-path timing unaccepted | Coordinator / blocked Muse |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -62,6 +62,12 @@ The backend media builder reports real timed retrieval and encrypted persistence
 Its actual log boundaries and follow-up scope are recorded in docs/verification/028-timestamped-media-backend-handoff.md.
 Media resolver and preview metadata repairs passed builder checks, but source delivery is not implemented and is not a playback pass.
 The bounded protocol assignment and measured load-profile limitations are recorded in docs/verification/029-media-preview-routing-handoff.md.
+The repaired standard native viewport passed coordinator checks, but expanded filter metadata still clips thumbnails in a newly reproduced browser case.
+Fresh final-panel Muse review is blocked; current UI and command-selection evidence are in docs/verification/030-native-layout-coordinator-followup.md.
+The media protocol remains failed, with a fresh-context directory-versus-file topology spike assigned before further source-policy edits.
+Its unverified fixture hypothesis and completion gate are in docs/verification/031-media-protocol-spike-boundary.md.
+The load profiler reports a faster fully verified macOS digest candidate, with FFI review and app-path timing still open.
+Its measured bounds, early FFI failures, and disclosed sample-cap violation are recorded in docs/verification/032-inference-load-profile-handoff.md.
 
 ## Backend handoff
 

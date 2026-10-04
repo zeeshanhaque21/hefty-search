@@ -19,20 +19,10 @@ use crate::types::ModelStatus;
 /// call at all. Production behaviour is identical either way, and the profiling view cannot drift
 /// away from the real path because it *is* the real path.
 macro_rules! stage {
-    (try $label:expr, $body:expr) => {{
+    (try $label:expr => $body:expr) => {{
         #[cfg(test)]
         {
-            $crate::profile::try_stage($label, $body)
-        }
-        #[cfg(not(test))]
-        {
-            $body
-        }
-    }};
-    ($label:expr, $body:expr) => {{
-        #[cfg(test)]
-        {
-            $crate::profile::stage($label, $body)
+            $crate::profile::try_stage($label, || $body)
         }
         #[cfg(not(test))]
         {
@@ -110,7 +100,7 @@ impl EngineInner {
 
     pub(crate) fn load(&self, root: &Path, manifest: &Manifest) -> Result<(), InferenceError> {
         // Verify before touching ONNX Runtime: a corrupt cache must never reach a session.
-        stage!(try "verify_all", || download::verify_all(root, manifest))?;
+        stage!(try "verify_all" => download::verify_all(root, manifest))?;
 
         let mut guard = self.lock()?;
         if guard.is_some() {

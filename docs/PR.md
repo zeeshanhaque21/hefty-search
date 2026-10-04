@@ -50,6 +50,10 @@ Those resting differences are now repaired in builder execution, but the [new co
 The media backend now reports [real timestamped audio and visual-frame retrieval](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/028-timestamped-media-backend-handoff.md), with safe preview/action routing, frontend seek, and latency diagnosis still open.
 The [shared resolver and preview metadata repair](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/029-media-preview-routing-handoff.md) now passes builder checks, but the returned source scheme has no handler yet and is not a playback pass.
 Bounded media-protocol implementation and measured model-load diagnosis are active; no performance optimization or fresh independent acceptance is claimed.
+The standard native viewport subsequently passed coordinator checks with 174 unit tests and eight browser E2E tests, but a [new expanded-metadata regression](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/030-native-layout-coordinator-followup.md) clips result content and is under repair.
+Fresh final-panel Muse review remains rate-limited without a verdict.
+The source protocol still fails valid requests and is assigned a [fresh topology spike](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/031-media-protocol-spike-boundary.md); returning an encoded URL is not playback acceptance.
+The [inference load candidate](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/032-inference-load-profile-handoff.md) reports faster fully verified macOS hashing, but its FFI, earlier backend timing discrepancy, and independent review remain open.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 

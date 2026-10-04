@@ -52,15 +52,10 @@ async function assertHitTestable(page: Page, control: Locator, label: string) {
   expect(box!.y, `${label} is on screen`).toBeGreaterThanOrEqual(0);
   expect(box!.y + box!.height, `${label} is on screen`).toBeLessThanOrEqual(VIEWPORT.height);
 
-  const hit = await page.evaluate(
-    ([x, y]) => {
-      const view = globalThis as unknown as {
-        document: {
-          elementFromPoint(px: number, py: number): { closest(sel: string): unknown } | null;
-        };
-      };
-      const el = view.document.elementFromPoint(Math.round(x), Math.round(y));
-      return el ? el.closest('button, select, input, summary') !== null : false;
+  const hit = await control.evaluate(
+    (node, [x, y]) => {
+      const el = node.ownerDocument.elementFromPoint(Math.round(x), Math.round(y));
+      return el !== null && node.contains(el);
     },
     [box!.x + box!.width / 2, box!.y + box!.height / 2] as const,
   );
@@ -132,6 +127,25 @@ test('results scroll far enough to show a whole thumbnail and its label', async 
     .locator(SCROLL_PORT)
     .evaluate((node) => node.scrollHeight - node.clientHeight);
   expect(range, 'results scroll').toBeGreaterThan(0);
+});
+
+test('expanded filter metadata keeps the native-size results usable', async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto('/');
+  await page.getByRole('combobox', { name: /search your library/i }).fill('bridge');
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show filters' }).click();
+  const disclosure = page.locator('.filter-meta summary');
+  await assertHitTestable(page, disclosure, 'metadata disclosure');
+  await disclosure.click();
+  await expect(page.getByText(/⌥Space preview/)).toBeVisible();
+  await page.screenshot({ path: '.local/native-layout/06-expanded-metadata.png' });
+  await assertFits(page);
+  const port = await boxOf(page, SCROLL_PORT);
+  const thumb = await page.locator('.group-row .thumb').first().boundingBox();
+  const label = await page.locator('.card-label').first().boundingBox();
+  expect(thumb!.y + thumb!.height, 'expanded metadata leaves the thumbnail usable').toBeLessThanOrEqual(port.bottom + 1);
+  expect(label!.y + label!.height, 'expanded metadata leaves the filename readable').toBeLessThanOrEqual(port.bottom + 1);
 });
 
 test('both sheets open and Escape closes them at the native viewport', async ({ page }) => {

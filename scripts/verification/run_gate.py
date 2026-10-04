@@ -36,7 +36,9 @@ def verification_phases(include_real_models: bool = False) -> dict[str, list[lis
         ],
         "backend": [
             ["cargo", "fmt", "--manifest-path", "src-tauri/Cargo.toml", "--check"],
-            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--lib", "--test", "backend_e2e", "--test", "namespace"],
+            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--lib", "--test", "backend_e2e", "--test", "namespace", "--test", "backend_media_actions", "--test", "backend_media_protocol"],
+            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--test", "backend_media_e2e", "occurrences_are_encrypted_survive_reopen_and_cascade", "--", "--exact", "--test-threads=1"],
+            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--test", "backend_media_e2e", "reindex_replaces_occurrences_instead_of_duplicating_them", "--", "--exact", "--test-threads=1"],
             ["cargo", "clippy", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings"],
         ],
         "native": [["pnpm", "tauri", "build", "--bundles", "app"]],
@@ -44,6 +46,7 @@ def verification_phases(include_real_models: bool = False) -> dict[str, list[lis
     if include_real_models:
         phases["inference"].append(["cargo", "test", "--manifest-path", "crates/inference/Cargo.toml", "--locked", "--test", "real_models", "--", "--test-threads=1", "--nocapture"])
         phases["backend"].append(["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--test", "backend_semantic_e2e", "--", "--test-threads=1", "--nocapture"])
+        phases["backend"].append(["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--test", "backend_media_e2e", "real_", "--", "--test-threads=1", "--nocapture"])
     return phases
 
 
