@@ -14,6 +14,7 @@ pub mod error;
 pub mod extract;
 pub mod indexer;
 pub mod inference_bridge;
+pub mod media;
 pub mod model;
 pub mod paths;
 pub mod search;

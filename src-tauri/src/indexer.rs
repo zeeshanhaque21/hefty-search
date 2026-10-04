@@ -149,10 +149,14 @@ pub fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
 pub fn index_file(
     store: &Store,
     inference: &InferenceBridge,
+    media: &crate::media::MediaBridge,
     path: &Path,
     root: &Path,
     opts: &IndexOptions,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<()> {
+    // Resolve inside the selected root BEFORE any probing, transcription or
+    // embedding, so a foreign path is never handed to an external tool.
     let canonical = paths::resolve_in(path, root)?;
     let ext = canonical
         .extension()
@@ -173,6 +177,13 @@ pub fn index_file(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+
+    // Audio and video are handled by the bounded media bridge, not by the
+    // text/document extractor. Everything external happens here, and no
+    // database lock is held while it runs.
+    if matches!(kind, MediaKind::Audio | MediaKind::Video) {
+        return index_media_file(store, inference, media, &canonical, kind, ext, name, &metadata, root, cancel);
+    }
 
     let mut extracted: Extracted = extract::extract(&canonical, kind)?;
 

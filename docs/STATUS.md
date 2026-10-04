@@ -28,7 +28,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | --- | --- | --- |
 | Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
 | Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
-| Portable local inference and verified model setup | Independent core PASS; download hardening green in builder checks; fresh critic rate-limited | Muse download critic |
+| Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Timestamped media indexing/search | Actual audio/video backend integration active; player seek and packaging pending | Space Bunny backend |
@@ -50,6 +50,9 @@ WIP 80da005 includes the subsequent in-progress OCR tests; the historical coordi
 The subsequent neutral-image OCR repair passed coordinator representative and full suites, as recorded in docs/verification/020-neutral-image-ocr.md.
 The media extraction handoff and current frame-lifetime repair are recorded in docs/verification/022-media-extraction-handoff.md.
 The frame-lifetime repair subsequently passed coordinator checks with actual extraction and unchanged fixture hashes; evidence and backend integration boundaries are in docs/verification/023-media-frame-lifetime.md.
+Coordinator-executed bounded downloader checks and the fresh real pinned tokenizer download are recorded in docs/verification/024-coordinator-download-policy.md.
+Frontend CI passed exact commit 676910c402553468b0bb1ed85290ccfc0de60d99; later in-progress visual changes are not covered by that run.
+Remote evidence, active ownership, and the explicit incomplete-app self-evaluation are in docs/verification/025-validation-checkpoint.md.
 
 ## Backend handoff
 

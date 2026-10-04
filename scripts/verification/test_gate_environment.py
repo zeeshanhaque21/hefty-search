@@ -9,6 +9,12 @@ from run_gate import gate_environment
 
 
 class GateEnvironmentTests(unittest.TestCase):
+    def test_backend_gate_keeps_native_namespace_regressions_enabled(self):
+        from run_gate import verification_phases
+
+        commands = verification_phases()["backend"]
+        self.assertTrue(any("namespace" in command for command in commands if command[:2] == ["cargo", "test"]))
+
     def test_real_model_suites_require_explicit_opt_in(self):
         from run_gate import verification_phases
 

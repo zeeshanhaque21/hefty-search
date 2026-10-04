@@ -19,6 +19,8 @@ path = "src/main.rs"
 # Inference lane crate. Signatures per docs/CONTRACTS.md; the backend adapts to
 # them and never edits the crate.
 hefty-inference = { path = "../crates/inference" }
+# Bounded local media extraction: probing, speech recognition, frame sampling.
+hefty-media = { path = "../crates/media" }
 
 # macos-private-api backs tauri.conf.json "macOSPrivateApi": true, which the
 # floating translucent search window needs.

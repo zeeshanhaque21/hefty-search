@@ -36,7 +36,7 @@ def verification_phases(include_real_models: bool = False) -> dict[str, list[lis
         ],
         "backend": [
             ["cargo", "fmt", "--manifest-path", "src-tauri/Cargo.toml", "--check"],
-            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--lib", "--test", "backend_e2e"],
+            ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--lib", "--test", "backend_e2e", "--test", "namespace"],
             ["cargo", "clippy", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings"],
         ],
         "native": [["pnpm", "tauri", "build", "--bundles", "app"]],

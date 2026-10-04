@@ -110,6 +110,17 @@ body,
   height: 100%;
 }
 
+/*
+ * `html` paints the canvas the whole document sits on, so it has to be
+ * transparent for the same reason `body` does. Leaving it at the UA default
+ * white meant the native branch showed a white panel over the desktop even
+ * after `body` was fixed, which the Chromium capture in
+ * .local/ui-visual-round2/08-native-mode-transparent.png caught.
+ */
+html {
+  background: transparent;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', system-ui, sans-serif;

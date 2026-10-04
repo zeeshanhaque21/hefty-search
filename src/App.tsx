@@ -522,7 +522,15 @@ export function App() {
               focusField();
             }}
             onImageSearch={() => void imageSearch()}
-            onToggleFilters={() => setFiltersOpen((open) => !open)}
+            onToggleFilters={() =>
+            setFiltersOpen((open) => {
+              // The filter row and the settings/indexing sheets are both
+              // popovers anchored under the pill, so they overlap. Opening one
+              // closes the other rather than stacking them.
+              if (!open && surface !== 'search') setSurface('search');
+              return !open;
+            })
+          }
             filtersOpen={filtersOpen}
             kindToken={kindToken}
             kindCompletions={kindCompletions}
@@ -564,12 +572,18 @@ export function App() {
             menu, so the surfaces stay reachable without opening anything.
           */}
           <div className="filter-tools">
+            {/*
+              Opening a surface closes this row. The sheet is a popover over the
+              results and would otherwise sit on top of the very buttons that
+              opened it, which is a real trap rather than only a test problem.
+            */}
             <button
               type="button"
               className="button"
               aria-pressed={surface === 'indexing'}
               onClick={(event) => {
                 event.stopPropagation();
+                setFiltersOpen(false);
                 setSurface(surface === 'indexing' ? 'search' : 'indexing');
               }}
             >
@@ -591,6 +605,7 @@ export function App() {
               aria-pressed={surface === 'settings'}
               onClick={(event) => {
                 event.stopPropagation();
+                setFiltersOpen(false);
                 setSurface(surface === 'settings' ? 'search' : 'settings');
               }}
             >

@@ -18,19 +18,18 @@ async function openFilters(page: Page) {
  * not evidence that OS desktop vibrancy or blur works: the desktop console is
  * locked and no native window is rendered here.
  */
-async function bodyBackground(page: Page): Promise<string> {
+async function canvasBackgrounds(page: Page): Promise<{ html: string; body: string }> {
   // The callback runs in the browser; the DOM lib is not in this project's tsconfig.
-  return page.evaluate(
-    () =>
-      (
-        globalThis as unknown as {
-          getComputedStyle(node: { className: string }): { backgroundColor: string };
-          document: { body: { className: string } };
-        }
-      ).getComputedStyle(
-        (globalThis as unknown as { document: { body: { className: string } } }).document.body,
-      ).backgroundColor,
-  );
+  return page.evaluate(() => {
+    const view = globalThis as unknown as {
+      getComputedStyle(node: unknown): { backgroundColor: string };
+      document: { documentElement: unknown; body: unknown };
+    };
+    return {
+      html: view.getComputedStyle(view.document.documentElement).backgroundColor,
+      body: view.getComputedStyle(view.document.body).backgroundColor,
+    };
+  });
 }
 
 /**
@@ -175,9 +174,9 @@ test('captures the resting panel states for visual comparison', async ({ page })
    * The fixture adapter gets the review wash so a capture shows what the glass
    * is doing. Chromium proof only, not an OS vibrancy claim.
    */
-  const fixtureWash = await bodyBackground(page);
-  expect(fixtureWash).not.toBe('rgba(0, 0, 0, 0)');
-  expect(fixtureWash).toBe('rgb(61, 136, 189)');
+  const fixtureWash = await canvasBackgrounds(page);
+  expect(fixtureWash.body).toBe('rgb(61, 136, 189)');
+  expect(fixtureWash.html).toBe('rgba(0, 0, 0, 0)');
 
   // Resting, no query: pill plus Backpack only.
   await expect(page.getByRole('search')).toBeVisible();
@@ -280,7 +279,11 @@ test('captures the resting panel states for visual comparison', async ({ page })
     (globalThis as unknown as { document: { body: { classList: { remove(name: string): void } } } })
       .document.body.classList.remove('is-fixture');
   });
-  expect(await bodyBackground(page)).toBe('rgba(0, 0, 0, 0)');
+  // Both levels. `body` transparent alone still leaves the UA white `html`
+  // canvas painting over the desktop, which the first capture proved.
+  const nativeMode = await canvasBackgrounds(page);
+  expect(nativeMode.body).toBe('rgba(0, 0, 0, 0)');
+  expect(nativeMode.html).toBe('rgba(0, 0, 0, 0)');
   await page.screenshot({ path: '.local/ui-visual-round2/08-native-mode-transparent.png' });
 
   expect(errors).toEqual([]);
@@ -318,12 +321,15 @@ test('shows the indexing sheet, settings and an honest empty state', async ({ pa
   // proof that an empty query really searches instead of short circuiting.
   await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
 
-  // Both surfaces live in the collapsed filter row.
+  // Both surfaces live in the collapsed filter row, which closes on selection so
+  // the sheet cannot land on the button that opened it.
   await openFilters(page);
   await page.getByRole('button', { name: /indexing and folders/i }).click();
   await expect(page.getByRole('region', { name: /indexing/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show filters' })).toBeVisible();
   await page.screenshot({ path: '.local/e2e-indexing.png' });
 
+  await openFilters(page);
   await page.getByRole('button', { name: /^settings$/i }).click();
   const settings = page.getByRole('region', { name: /settings/i });
   await expect(settings).toBeVisible();

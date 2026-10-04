@@ -80,6 +80,48 @@ pub struct LoadedRecord {
     pub text_vector: Option<Vec<f32>>,
 }
 
+/// One timed occurrence inside a media file: a transcript span, or a sampled
+/// frame.
+///
+/// Occurrences are deliberately NOT `records` rows. One audio or video file is
+/// one record, so folder file counts stay truthful, while the occurrences carry
+/// the times a match can seek to.
+#[derive(Debug, Clone)]
+pub struct LoadedOccurrence {
+    /// Owning media record id.
+    pub record_id: String,
+    /// Position in time order within the file.
+    pub ordinal: u32,
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+    pub secret: OccurrenceSecret,
+}
+
+/// The encrypted payload of one timed occurrence.
+///
+/// Recognized text and any per-occurrence vector live here, sealed exactly like
+/// record text and record vectors. The frame thumbnail is sealed as bytes rather
+/// than left on disk, so no plaintext frame image survives the extraction.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OccurrenceSecret {
+    /// Spoken or recognized text for this span, when it has any.
+    #[serde(default)]
+    pub text: String,
+    /// Visual vector for a sampled frame, absent for a text-only span.
+    #[serde(default)]
+    pub visual: Option<Vec<f32>>,
+    /// Document-space vector for the span text, absent when not embedded.
+    #[serde(default)]
+    pub text_vector: Option<Vec<f32>>,
+    /// Encoded JPEG bytes for a frame occurrence, so a preview can be served
+    /// without keeping plaintext image files on disk.
+    #[serde(default)]
+    pub thumbnail: Option<Vec<u8>>,
+    /// Whether this occurrence came from the speech transcript.
+    #[serde(default)]
+    pub transcript: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct QuarantineEntry {
     pub record_id: String,
@@ -399,6 +441,115 @@ impl Store {
             tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
             Ok(())
         })
+    }
+
+    // ---- timed media occurrences ---------------------------------------
+
+    /// Replace the timed occurrences of one media record.
+    ///
+    /// Written as a delete-then-insert inside one transaction so a re-index can
+    /// never leave a stale or duplicated occurrence behind, and so a failure
+    /// leaves the previous set intact.
+    pub fn save_occurrences(
+        &self,
+        record_id: &str,
+        occurrences: &[(f64, f64, OccurrenceSecret)],
+    ) -> Result<()> {
+        let key = self.key.clone();
+        let rid = record_id.to_string();
+        let rows: Vec<(f64, f64, OccurrenceSecret)> =
+            occurrences.iter().map(|(s, e, sec)| (*s, *e, sec.clone())).collect();
+
+        self.with_conn(move |conn| {
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| HeftyError::storage("Could not start a write", e))?;
+            tx.execute("DELETE FROM media_occurrences WHERE record_id=?1", params![rid])
+                .map_err(|e| HeftyError::storage("Could not clear old media occurrences", e))?;
+            for (i, (start, end, secret)) in rows.into_iter().enumerate() {
+                let ordinal = i as u32;
+                let aad = format!("occurrence:{rid}:{ordinal}");
+                // The nonce counter lives in the database, so it can only be
+                // advanced inside this transaction.
+                let counter = next_counter_in(&tx)?;
+                let sealed = crypto::seal(&key, counter, &aad, &secret)?;
+                tx.execute(
+                    "INSERT INTO media_occurrences(record_id,ordinal,start_seconds,end_seconds,secret_enc)
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![
+                        rid,
+                        ordinal as i64,
+                        start,
+                        end,
+                        serde_json::to_string(&sealed).map_err(enc_err)?
+                    ],
+                )
+                .map_err(|e| HeftyError::storage("Could not save a media occurrence", e))?;
+            }
+            tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))
+        })
+    }
+
+    /// Load every timed occurrence, decrypting each payload.
+    ///
+    /// A corrupt occurrence is reported rather than silently dropped, and never
+    /// takes the owning record down with it: the rest of the file stays
+    /// searchable. Occurrence ids are `"{record_id}#{ordinal}"`, stable across
+    /// restarts because both parts are.
+    pub fn load_occurrences(&self) -> Result<(Vec<LoadedOccurrence>, Vec<String>)> {
+        let key = self.key.clone();
+        self.with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT record_id, ordinal, start_seconds, end_seconds, secret_enc
+                     FROM media_occurrences ORDER BY record_id, ordinal",
+                )
+                .map_err(|e| HeftyError::storage("Could not read media occurrences", e))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, f64>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
+                })
+                .map_err(|e| HeftyError::storage("Could not read media occurrences", e))?;
+            let mut out = Vec::new();
+            let mut problems = Vec::new();
+            for row in rows {
+                let (rid, ordinal, start, end, enc) =
+                    row.map_err(|e| HeftyError::storage("Could not read a media occurrence", e))?;
+                let aad = format!("occurrence:{rid}:{ordinal}");
+                let sealed: Sealed = match serde_json::from_str(&enc) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        problems.push(format!("A timed clip in {rid} failed its integrity check: {e}."));
+                        continue;
+                    }
+                };
+                match crypto::open::<OccurrenceSecret>(&key, &aad, &sealed) {
+                    Ok(secret) => out.push(LoadedOccurrence {
+                        record_id: rid,
+                        ordinal: ordinal as u32,
+                        start_seconds: start,
+                        end_seconds: end,
+                        secret,
+                    }),
+                    Err(e) => problems.push(format!(
+                        "A timed clip in {rid} failed its integrity check: {}.",
+                        e.message
+                    )),
+                }
+            }
+            Ok((out, problems))
+        })
+    }
+
+    /// Stable search-space id for one timed occurrence.
+    pub fn occurrence_id(record_id: &str, ordinal: u32) -> String {
+        format!("{record_id}#{ordinal}")
     }
 
     /// Load every record, decrypting secrets and vectors.
@@ -727,6 +878,14 @@ fn migrate(conn: &Connection) -> Result<()> {
             record_id TEXT PRIMARY KEY,
             reason_enc TEXT NOT NULL,
             detected_unix INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS media_occurrences (
+            record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+            ordinal INTEGER NOT NULL,
+            start_seconds REAL NOT NULL,
+            end_seconds REAL NOT NULL,
+            secret_enc TEXT NOT NULL,
+            PRIMARY KEY (record_id, ordinal)
         );
         "#,
     )

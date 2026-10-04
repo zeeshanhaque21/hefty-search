@@ -47,13 +47,32 @@ pub struct SearchIndex {
 }
 
 impl SearchIndex {
-    /// Build the in-memory index. Called on open and after each scan batch.
+    /// Build the in-memory index from records only.
     pub fn build(records: &[LoadedRecord]) -> Self {
-        let mut rows = Vec::with_capacity(records.len());
+        Self::build_with_media(records, &[])
+    }
+
+    /// Build the in-memory index including timed media occurrences.
+    ///
+    /// Each occurrence gets its own id, `{record_id}#{ordinal}`, so two spoken
+    /// spans or two sampled frames of the same file remain distinct results with
+    /// their own timestamps, and reciprocal rank fusion merges the lanes per
+    /// occurrence instead of discarding one. The owning record's own path, name
+    /// and kind are carried through, so a result action resolves against the
+    /// indexed file rather than an arbitrary path.
+    pub fn build_with_media(
+        records: &[LoadedRecord],
+        occurrences: &[crate::store::LoadedOccurrence],
+    ) -> Self {
+        let mut rows = Vec::with_capacity(records.len() + occurrences.len());
         let mut visual = Vec::new();
         let mut text = Vec::new();
         let mut meta = std::collections::HashMap::new();
         let mut ocr = std::collections::HashSet::new();
+
+        // Only occurrences of an indexed record are searchable.
+        let live: std::collections::HashMap<&str, &LoadedRecord> =
+            records.iter().map(|r| (r.id.as_str(), r)).collect();
 
         for r in records {
             // Quarantined and missing records are not searchable. They are
@@ -90,6 +109,41 @@ impl SearchIndex {
             }
             if let Some(v) = &r.text_vector {
                 text.push((r.id.clone(), v.clone()));
+            }
+        }
+
+        for occ in occurrences {
+            let Some(owner) = live.get(occ.record_id.as_str()) else { continue };
+            let id = crate::store::Store::occurrence_id(&occ.record_id, occ.ordinal);
+            rows.push((
+                id.clone(),
+                // The name and path fields stay empty so a lexical hit inside a
+                // clip cannot be attributed to a filename; the match is proved
+                // by the spoken or sampled content only.
+                String::new(),
+                String::new(),
+                occ.secret.text.clone(),
+                false,
+            ));
+            meta.insert(
+                id.clone(),
+                MatchMeta {
+                    path: owner.secret.path.clone(),
+                    name: owner.secret.name.clone(),
+                    kind: owner.meta.kind,
+                    timestamp_seconds: Some(occ.start_seconds),
+                    folder_id: Some(owner.meta.folder_id.clone()),
+                    size_bytes: Some(owner.meta.size_bytes),
+                    modified_at: Some(iso8601(owner.meta.modified_unix)),
+                    thumbnail_url: None,
+                    ocr: false,
+                },
+            );
+            if let Some(v) = &occ.secret.visual {
+                visual.push((id.clone(), v.clone()));
+            }
+            if let Some(v) = &occ.secret.text_vector {
+                text.push((id.clone(), v.clone()));
             }
         }
 

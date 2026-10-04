@@ -41,6 +41,8 @@ pub struct AppState {
     pub scan: Mutex<Option<crate::indexer::ScanHandle>>,
     /// Root used for the on-disk CLI smoke test and for previews.
     pub model_root: PathBuf,
+    /// Bounded local media extraction: speech and frame sampling.
+    pub media: Arc<crate::media::MediaBridge>,
 }
 
 impl AppState {
@@ -58,9 +60,10 @@ impl AppState {
         let key_provider = crate::crypto::OsKeychainProvider::new(&index_dir);
         let store = Arc::new(Store::open(&index_dir.join("index.sqlite"), &key_provider)?);
         let (records, quarantine) = store.load_all()?;
+        let (occurrences, occ_problems) = store.load_occurrences()?;
 
         let state = Self {
-            index: RwLock::new(SearchIndex::build(&records)),
+            index: RwLock::new(SearchIndex::build_with_media(&records, &occurrences)),
             inference: Arc::new(InferenceBridge::new(model_root.clone())),
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
@@ -68,8 +71,9 @@ impl AppState {
             errors: Mutex::new(Vec::new()),
             settings_path: index_dir.join("settings.json"),
             scan: Mutex::new(None),
-            model_root,
+            model_root: model_root.clone(),
             store,
+            media: Arc::new(crate::media::MediaBridge::new(&model_root, &index_dir.join("scratch"))),
         };
 
         state.load_settings()?;
@@ -87,16 +91,18 @@ impl AppState {
         let key_provider = crate::crypto::FixedKeyProvider::new(seed);
         let store = Arc::new(Store::open(&index_dir.join("index.sqlite"), &key_provider)?);
         let (records, quarantine) = store.load_all()?;
+        let (occurrences, occ_problems) = store.load_occurrences()?;
         let state = Self {
-            index: RwLock::new(SearchIndex::build(&records)),
-            inference: Arc::new(InferenceBridge::new(model_root)),
+            index: RwLock::new(SearchIndex::build_with_media(&records, &occurrences)),
+            inference: Arc::new(InferenceBridge::new(model_root.clone())),
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
             quarantine: Mutex::new(quarantine),
             errors: Mutex::new(Vec::new()),
             settings_path: index_dir.join("settings.json"),
             scan: Mutex::new(None),
-            model_root: index_dir.clone(),
+            media: Arc::new(crate::media::MediaBridge::new(&model_root, &index_dir.join("scratch"))),
+            model_root,
             store,
         };
         state.load_settings()?;
@@ -107,12 +113,19 @@ impl AppState {
     /// Rescan the durable store and rebuild the in-memory index.
     pub fn refresh_index(&self) -> Result<usize> {
         let (records, quarantine) = self.store.load_all()?;
+        let (occurrences, occ_problems) = self.store.load_occurrences()?;
         let n = records
             .iter()
             .filter(|r| r.meta.state == crate::store::RecordState::Indexed)
             .count();
-        *self.index.write().expect("index write lock") = SearchIndex::build(&records);
+        *self.index.write().expect("index write lock") =
+            SearchIndex::build_with_media(&records, &occurrences);
         *self.quarantine.lock().expect("quarantine lock") = quarantine;
+        // A corrupt occurrence is reported without taking the record down.
+        if !occ_problems.is_empty() {
+            let mut errors = self.errors.lock().expect("errors lock");
+            errors.extend(occ_problems);
+        }
         Ok(n)
     }
 
