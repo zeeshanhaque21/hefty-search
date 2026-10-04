@@ -1,0 +1,472 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import type { Backend } from '../lib/backend';
+import { resolveBackend } from '../lib/backendRuntime';
+import type { CommandHost } from '../lib/commands';
+import type { PanelFocus } from '../lib/keyboard';
+import { parseQuery, toSearchRequest } from '../lib/query';
+import type {
+  AppState,
+  PreviewPayload,
+  SearchResponse,
+  SearchResult,
+  Settings,
+  ThemeMode,
+} from '../lib/types';
+import { BackendError } from '../lib/types';
+import { applyTheme, prefersReducedMotion } from '../lib/theme';
+
+export interface BackpackEntry {
+  id: string;
+  name: string;
+  path: string;
+  kind: SearchResult['kind'];
+  thumbnailUrl?: string;
+}
+
+export interface Notice {
+  message: string;
+  tone: 'info' | 'error';
+}
+
+export type Surface = 'search' | 'settings' | 'indexing';
+
+const SEARCH_DEBOUNCE_MS = 180;
+const POLL_MS = 1200;
+
+/**
+ * People search has no backend command in docs/CONTRACTS.md yet, so the control
+ * ships disabled rather than pretending it works.
+ */
+const PEOPLE_SEARCH_AVAILABLE = false;
+
+function messageOf(error: unknown): string {
+  if (error instanceof BackendError) return error.message;
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  return 'Something went wrong.';
+}
+
+export function usePanel() {
+  const backendRef = useRef<Backend | null>(null);
+  if (!backendRef.current) backendRef.current = resolveBackend();
+  const backend = backendRef.current;
+
+  const [appState, setAppState] = useState<AppState | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [response, setResponse] = useState<SearchResponse | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focus, setFocus] = useState<PanelFocus>('field');
+  const [surface, setSurface] = useState<Surface>('search');
+  const [preview, setPreview] = useState<PreviewPayload | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [backpack, setBackpack] = useState<BackpackEntry[]>([]);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+
+  const notify = useCallback((message: string, tone: Notice['tone'] = 'info') => {
+    setNotice({ message, tone });
+  }, []);
+
+  const refreshState = useCallback(async () => {
+    try {
+      const next = await backend.getState();
+      setAppState(next);
+      setBootError(null);
+      return next;
+    } catch (error) {
+      setBootError(messageOf(error));
+      return null;
+    }
+  }, [backend]);
+
+  // Boot: load backend state, then apply the stored settings to the document.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const next = await backend.getState();
+        if (cancelled) return;
+        setAppState(next);
+        setBootError(null);
+      } catch (error) {
+        if (!cancelled) setBootError(messageOf(error));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [backend]);
+
+  const settings: Settings | null = appState?.settings ?? null;
+
+  useEffect(() => {
+    if (!settings) return;
+    const resolved = applyTheme(settings.theme);
+    document.documentElement.dataset.theme = resolved;
+  }, [settings?.theme, settings]);
+
+  useEffect(() => {
+    if (!settings) return;
+    const reduced = settings.reducedMotion || prefersReducedMotion();
+    document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
+  }, [settings?.reducedMotion, settings]);
+
+  // Poll while something is actually moving, so the panel does not chatter.
+  useEffect(() => {
+    const indexing = appState?.indexing;
+    const models = appState?.models;
+    const busy =
+      indexing?.status === 'running' || indexing?.status === 'pending' || models?.downloading === true;
+    if (!busy) return undefined;
+    const timer = window.setInterval(() => {
+      void refreshState();
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [appState?.indexing?.status, appState?.models?.downloading, refreshState]);
+
+  const parsed = useMemo(() => parseQuery(query), [query]);
+
+  const requestSeq = useRef(0);
+  const searchTimer = useRef<number | null>(null);
+
+  const runSearch = useCallback(async () => {
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
+    const local = parseQuery(query);
+    const isCommand = local.commandMode;
+    if (isCommand) {
+      setResponse(null);
+      setSearchError(null);
+      return;
+    }
+    if (local.errors.length > 0) {
+      setSearchError(local.errors.join(' '));
+    } else {
+      setSearchError(null);
+    }
+    setSearching(true);
+    try {
+      const next = await backend.search(toSearchRequest(local));
+      if (requestSeq.current !== seq) return;
+      setResponse(next);
+      setSelectedId((current) => {
+        if (current && next.results.some((result) => result.id === current)) return current;
+        return next.results[0]?.id ?? null;
+      });
+    } catch (error) {
+      if (requestSeq.current !== seq) return;
+      setResponse(null);
+      setSearchError(messageOf(error));
+      setSelectedId(null);
+    } finally {
+      if (requestSeq.current === seq) setSearching(false);
+    }
+  }, [backend, query]);
+
+  // Debounced search. An empty query still searches so the panel can show the
+  // freshly indexed library instead of a dead field.
+  useEffect(() => {
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    searchTimer.current = window.setTimeout(() => {
+      void runSearch();
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    };
+  }, [query, runSearch]);
+
+  const closePreview = useCallback(() => {
+    setPreview(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+  }, []);
+
+  const openPreview = useCallback(
+    async (resultId: string) => {
+      setPreviewLoading(true);
+      setPreviewError(null);
+      try {
+        const payload = await backend.getPreview(resultId);
+        setPreview(payload);
+      } catch (error) {
+        setPreview(null);
+        setPreviewError(messageOf(error));
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [backend],
+  );
+
+  const togglePreview = useCallback(() => {
+    if (preview) {
+      closePreview();
+      return;
+    }
+    if (selectedId) void openPreview(selectedId);
+  }, [closePreview, openPreview, preview, selectedId]);
+
+  const toggleBackpackVisible = useCallback(() => {
+    setAppState((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        settings: { ...current.settings, backpackEnabled: !current.settings.backpackEnabled },
+      };
+    });
+  }, []);
+
+  const patchSettings = useCallback(
+    async (patch: Partial<Settings>) => {
+      setAppState((current) =>
+        current ? { ...current, settings: { ...current.settings, ...patch } } : current,
+      );
+      try {
+        const saved = await backend.updateSettings(patch);
+        setAppState((current) => (current ? { ...current, settings: saved } : current));
+      } catch (error) {
+        notify(messageOf(error), 'error');
+        await refreshState();
+      }
+    },
+    [backend, notify, refreshState],
+  );
+
+  const addFoldersViaPicker = useCallback(async () => {
+    try {
+      const picked = await backend.pickFolders();
+      if (picked.cancelled) return;
+      const next = await backend.addFolders(picked.paths);
+      setAppState(next);
+      notify(`Indexing ${picked.paths.length} folder${picked.paths.length === 1 ? '' : 's'}.`);
+    } catch (error) {
+      notify(messageOf(error), 'error');
+    }
+  }, [backend, notify]);
+
+  const removeFolder = useCallback(
+    async (folderId: string) => {
+      try {
+        setAppState(await backend.removeFolder(folderId));
+      } catch (error) {
+        notify(messageOf(error), 'error');
+      }
+    },
+    [backend, notify],
+  );
+
+  const pauseIndexing = useCallback(async () => {
+    try {
+      setAppState(await backend.pauseIndexing());
+    } catch (error) {
+      notify(messageOf(error), 'error');
+    }
+  }, [backend, notify]);
+
+  const resumeIndexing = useCallback(async () => {
+    try {
+      setAppState(await backend.resumeIndexing());
+    } catch (error) {
+      notify(messageOf(error), 'error');
+    }
+  }, [backend, notify]);
+
+  const prepareModels = useCallback(async () => {
+    setNotice({ message: 'Preparing models.', tone: 'info' });
+    try {
+      const status = await backend.prepareModels();
+      await refreshState();
+      notify(
+        status.ready ? 'Models prepared.' : status.message || 'Model preparation did not finish.',
+        status.ready ? 'info' : 'error',
+      );
+    } catch (error) {
+      notify(messageOf(error), 'error');
+    }
+  }, [backend, notify, refreshState]);
+
+  const runAction = useCallback(
+    async (action: 'open' | 'reveal' | 'copy-path' | 'remove-index', resultId: string) => {
+      try {
+        switch (action) {
+          case 'open':
+            await backend.openFile(resultId);
+            break;
+          case 'reveal':
+            await backend.revealFile(resultId);
+            break;
+          case 'copy-path':
+            await backend.copyPath(resultId);
+            notify('Path copied.');
+            break;
+          case 'remove-index':
+            notify('Removing from the index is not part of this build yet.', 'error');
+            break;
+        }
+      } catch (error) {
+        notify(messageOf(error), 'error');
+      }
+    },
+    [backend, notify],
+  );
+
+  const renameFile = useCallback(
+    async (resultId: string, newName: string) => {
+      try {
+        await backend.renameFile(resultId, newName);
+        setRenamingId(null);
+        notify('Renamed.');
+        await runSearch();
+      } catch (error) {
+        notify(messageOf(error), 'error');
+      }
+    },
+    [backend, notify, runSearch],
+  );
+
+  const addToBackpack = useCallback((result: SearchResult) => {
+    setBackpack((current) => {
+      if (current.some((entry) => entry.id === result.id)) return current;
+      const entry: BackpackEntry = {
+        id: result.id,
+        name: result.name,
+        path: result.path,
+        kind: result.kind,
+      };
+      if (result.thumbnailUrl) entry.thumbnailUrl = result.thumbnailUrl;
+      return [...current, entry];
+    });
+  }, []);
+
+  const clearBackpack = useCallback(() => setBackpack([]), []);
+
+  const commandHost = useMemo<CommandHost>(
+    () => ({
+      backend,
+      state: appState ?? {
+        folders: [],
+        indexing: {
+          status: 'idle',
+          processed: 0,
+          total: 0,
+          elapsedSeconds: 0,
+          filesPerSecond: 0,
+          errors: [],
+        },
+        models: { ready: false, downloading: false, progress: 0, message: '' },
+        settings: {
+          theme: 'system',
+          reducedMotion: false,
+          indexingMode: 'watch',
+          backpackEnabled: true,
+          peopleEnabled: false,
+          resultsPerGroup: 12,
+        },
+        errors: [],
+      },
+      notify,
+      clearQuery: () => {
+        setQuery('');
+        setCaret(0);
+      },
+      setQuery: (text) => setQuery(text),
+      runSearch: () => {
+        void runSearch();
+      },
+      openSettings: () => setSurface('settings'),
+      openIndexing: () => setSurface('indexing'),
+      toggleBackpack: toggleBackpackVisible,
+      setBackpackVisible: (visible) => {
+        void patchSettings({ backpackEnabled: visible });
+      },
+      togglePreview,
+      setPreviewOpen: (open) => {
+        if (!open) closePreview();
+        else if (selectedId) void openPreview(selectedId);
+      },
+      closePanel: () => setPanelOpen(false),
+      setTheme: (theme: ThemeMode) => patchSettings({ theme }),
+      setReducedMotion: (reduced: boolean) => patchSettings({ reducedMotion: reduced }),
+      setPeopleEnabled: (enabled: boolean) => patchSettings({ peopleEnabled: enabled }),
+      setIndexingMode: (mode: 'watch' | 'manual') => patchSettings({ indexingMode: mode }),
+      refreshState,
+      addFoldersViaPicker,
+      applyState: (state: AppState) => setAppState(state),
+      backendSupportsPeople: () => PEOPLE_SEARCH_AVAILABLE,
+    }),
+    [
+      addFoldersViaPicker,
+      appState,
+      backend,
+      closePreview,
+      notify,
+      openPreview,
+      patchSettings,
+      refreshState,
+      runSearch,
+      selectedId,
+      toggleBackpackVisible,
+      togglePreview,
+    ],
+  );
+
+  const synthetic = backend.synthetic;
+
+  return {
+    backend,
+    synthetic,
+    peopleSearchAvailable: PEOPLE_SEARCH_AVAILABLE,
+    appState,
+    bootError,
+    query,
+    setQuery,
+    caret,
+    setCaret,
+    parsed,
+    response,
+    searchError,
+    searching,
+    selectedId,
+    setSelectedId,
+    focus,
+    setFocus,
+    surface,
+    setSurface,
+    preview,
+    previewError,
+    previewLoading,
+    panelOpen,
+    setPanelOpen,
+    backpack,
+    addToBackpack,
+    clearBackpack,
+    notice,
+    notify,
+    renamingId,
+    setRenamingId,
+    runSearch,
+    runAction,
+    renameFile,
+    openPreview,
+    closePreview,
+    togglePreview,
+    refreshState,
+    addFoldersViaPicker,
+    removeFolder,
+    pauseIndexing,
+    resumeIndexing,
+    prepareModels,
+    patchSettings,
+    toggleBackpackVisible,
+    commandHost,
+  };
+}
+
+export type PanelController = ReturnType<typeof usePanel>;

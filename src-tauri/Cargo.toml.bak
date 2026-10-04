@@ -1,0 +1,67 @@
+[package]
+name = "hefty-search"
+version = "0.1.0"
+description = "Local-first cross-platform desktop search"
+authors = ["Hefty Search contributors"]
+edition = "2021"
+rust-version = "1.82"
+default-run = "hefty-search"
+
+[lib]
+name = "hefty_search"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "hefty-search"
+path = "src/main.rs"
+
+# Relative to src-tauri, per docs/CONTRACTS.md (inference lane owns the crate).
+[dependencies]
+hefty-inference = { path = "../crates/inference" }
+
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.37", features = ["bundled"] }
+chacha20poly1305 = { version = "0.10", features = ["std"] }
+aead = { version = "0.5", features = ["std"] }
+rand = "0.8"
+base64 = "0.22"
+walkdir = "2"
+notify = "8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+pdf-extract = "0.7"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "tiff"] }
+arboard = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+keyring = { version = "3", features = ["linux-native"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+# The semantic lane is a hard requirement, not an optional extra. The flag exists
+# only so the rest of the backend can be compiled and tested while
+# crates/inference has not landed yet. Never remove it from the default set.
+default = ["semantic"]
+semantic = ["dep:hefty-inference"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
