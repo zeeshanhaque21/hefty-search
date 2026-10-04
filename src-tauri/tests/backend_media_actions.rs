@@ -109,16 +109,31 @@ fn preview_for_a_timed_occurrence_id_resolves_to_its_source() {
     let url = preview
         .local_url
         .expect("an audio preview must expose a playable source URL");
+    // The canonical form is `hefty-media://localhost/{encoded-id}`. The older
+    // `hefty-media://media/{raw-id}` form put a raw `#` in the URL, and a fragment
+    // is never transmitted, so the handler could not tell which occurrence was
+    // asked for. These assertions follow the canonical form and still pin the
+    // properties that matter: no path, no file name, and the exact same id back.
+    let expected_prefix = if cfg!(windows) {
+        "http://hefty-media.localhost/"
+    } else {
+        "hefty-media://localhost/"
+    };
     assert!(
-        url.starts_with("hefty-media://media/"),
-        "expected the media scheme, got {url}"
+        url.starts_with(expected_prefix),
+        "expected {expected_prefix}, got {url}"
+    );
+    assert!(
+        !url.contains('#'),
+        "the occurrence separator must stay encoded: {url}"
     );
     assert!(
         !url.contains("/library") && !url.contains("clip.wav"),
         "the URL must not embed a filesystem path or file name: {url}"
     );
-    assert!(
-        url.ends_with(&occ_id),
+    assert_eq!(
+        hefty_search::media::decode_media_id_from_url(&url).as_deref(),
+        Some(occ_id.as_str()),
         "the URL must address the same opaque id: {url}"
     );
 

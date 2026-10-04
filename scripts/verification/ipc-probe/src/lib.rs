@@ -35,11 +35,18 @@ pub fn build_app(
     // Registered directly after build rather than in a `setup` hook: under
     // MockRuntime the hook does not run, and registering here is equivalent for
     // transport purposes. Same `State<Backend>` the production `run()` manages.
-    let mut app = tauri::test::mock_builder()
+    let app = tauri::test::mock_builder()
         .invoke_handler(tauri::generate_handler![
             hefty_search::commands::search,
             hefty_search::commands::image_search,
             hefty_search::commands::update_settings,
+            // Registered because the transport cases below claim coverage for
+            // them. An unregistered command answers every request with
+            // "Command X not found", which looks like "some error" and lets an
+            // argument-binding assertion pass without ever binding an argument.
+            hefty_search::commands::get_preview,
+            hefty_search::commands::remove_folder,
+            hefty_search::commands::rename_file,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("build probe app with real commands");
@@ -53,6 +60,19 @@ pub fn build_app(
         .expect("build probe webview");
 
     app
+}
+
+/// The project-local scratch root every probe temp dir is created under.
+///
+/// Not the global temp dir: a run's evidence must stay inside `.local/`, where
+/// it can be inspected and cleaned up with the rest of the scratch state.
+/// `tempfile` is a dev-dependency only, so this returns the PATH and each test
+/// crate calls `tempfile::tempdir_in` on it.
+pub fn scratch_root() -> std::path::PathBuf {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local/ipc-media/scratch");
+    std::fs::create_dir_all(&base).expect("create project-local scratch root");
+    base
 }
 
 /// Sends one real IPC message through the production dispatch path.

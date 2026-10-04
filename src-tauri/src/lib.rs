@@ -81,38 +81,42 @@ pub fn run() {
         // list on every request. The request is answered from a bounded worker
         // pool, so a media element opening several range requests cannot block
         // the webview event loop.
-        .register_asynchronous_uri_scheme_protocol(media::MEDIA_SCHEME, move |_ctx, request, responder| {
-            let store = media_store.clone();
-            // The responder is single-use, so it is held in an Option and moved
-            // into whichever path actually answers.
-            let responder = std::sync::Arc::new(std::sync::Mutex::new(Some(responder)));
-            let worker_responder = responder.clone();
-            // `tauri::async_runtime::spawn_blocking` would be the natural
-            // choice, but a plain thread is used so the amount of concurrent
-            // work is bounded by `MAX_CONCURRENT_MEDIA_REQUESTS` inside
-            // `serve_media`, rather than by a runtime's unbounded task queue.
-            let spawned = std::thread::Builder::new()
-                .name("hefty-media".into())
-                .spawn(move || {
-                    // A panic in the resolver must not take the app down; the
-                    // webview gets a bounded error instead of a dead protocol.
-                    let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        media::serve_media(&store, &request)
-                    }))
-                    .unwrap_or_else(|_| media::internal_error_response());
-                    if let Some(r) = worker_responder.lock().expect("responder mutex").take() {
-                        r.respond(response);
+        .register_asynchronous_uri_scheme_protocol(
+            media::MEDIA_SCHEME,
+            move |_ctx, request, responder| {
+                let store = media_store.clone();
+                // The responder is single-use, so it is held in an Option and moved
+                // into whichever path actually answers.
+                let responder = std::sync::Arc::new(std::sync::Mutex::new(Some(responder)));
+                let worker_responder = responder.clone();
+                // `tauri::async_runtime::spawn_blocking` would be the natural
+                // choice, but a plain thread is used so the amount of concurrent
+                // work is bounded by `MAX_CONCURRENT_MEDIA_REQUESTS` inside
+                // `serve_media`, rather than by a runtime's unbounded task queue.
+                let spawned = std::thread::Builder::new()
+                    .name("hefty-media".into())
+                    .spawn(move || {
+                        // A panic in the resolver must not take the app down; the
+                        // webview gets a bounded error instead of a dead protocol.
+                        let response =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                media::serve_media(&store, &request)
+                            }))
+                            .unwrap_or_else(|_| media::internal_error_response());
+                        if let Some(r) = worker_responder.lock().expect("responder mutex").take() {
+                            r.respond(response);
+                        }
+                    });
+                if let Err(e) = spawned {
+                    // The worker could not start, so nothing will answer. Reply
+                    // directly rather than leaving the media element pending.
+                    eprintln!("hefty-media: worker could not start: {e}");
+                    if let Some(r) = responder.lock().expect("responder mutex").take() {
+                        r.respond(media::internal_error_response());
                     }
-                });
-            if let Err(e) = spawned {
-                // The worker could not start, so nothing will answer. Reply
-                // directly rather than leaving the media element pending.
-                eprintln!("hefty-media: worker could not start: {e}");
-                if let Some(r) = responder.lock().expect("responder mutex").take() {
-                    r.respond(media::internal_error_response());
                 }
-            }
-        })
+            },
+        )
         .setup(move |app| {
             app.manage(backend);
             window::install(app.handle())?;

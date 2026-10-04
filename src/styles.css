@@ -1230,8 +1230,47 @@ button {
   border: 1px solid var(--edge);
 }
 
+/*
+  A video is bounded by the window, not by its own pixel size. `object-fit:
+  contain` letterboxes instead of cropping, and the 45vh cap does nothing in the
+  900px-tall reference window where the 300px preview column already limits it.
+*/
+.preview-video {
+  max-height: 45vh;
+  object-fit: contain;
+  background: #000;
+}
+
 .preview-audio {
   width: 100%;
+}
+
+/*
+  Media player chrome. The caption states the position that was seeked to, and
+  the two notes state a refusal or a failure in words, so neither state can be
+  mistaken for a working preview.
+*/
+.media-player {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.media-caption {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.media-note.is-error {
+  color: var(--danger);
 }
 
 .preview-thumb-wrap .thumb {
@@ -1692,6 +1731,32 @@ button {
     display: flex;
     flex-direction: column;
     flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  /*
+   * With a preview open at the native size the sheet is two stacked regions, not
+   * the strip alone. Left as a grid its two rows size to content, the square
+   * video pushed the strip and the Backpack row off the bottom of a 460px
+   * window, and `.glass { overflow: hidden }` silently clipped them. A bounded
+   * flex column with a capped preview region keeps both reachable, and the
+   * preview body scrolls inside its own half.
+   */
+  .panel.has-preview {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .panel.has-preview .panel-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .panel.has-preview .preview {
+    flex: 0 0 auto;
+    max-height: 58%;
     min-height: 0;
   }
 

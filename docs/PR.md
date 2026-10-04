@@ -61,6 +61,7 @@ The [compiled ABI and streaming digest handoff](https://github.com/zeeshanhaque2
 The opt-in repair now passes [coordinator real pinned-input verification, 56 ordinary tests, explicit missing-cache refusal, whole-text-spec verification, format, and clippy](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/037-coordinator-digest-cache-gates.md); fresh Muse FFI review is requested without an inferred verdict.
 Frontend media URL/poster/player integration is active and must distinguish real browser decoding from still-unverified native protocol and desktop behavior.
 The fresh required Muse digest review also returned a rate-limit error, without a verdict or reset time; no reviewer substitution or shipping acceptance is inferred.
+A disjoint [native metadata transport probe](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/038-media-transport-probe-assignment.md) is strengthening scalar-handler coverage and validating timed preview fields through the production wrapper; this is not native playback acceptance.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 

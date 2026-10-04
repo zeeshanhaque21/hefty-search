@@ -131,6 +131,19 @@ export interface PreviewPayload {
   textKind?: PreviewTextKind;
   /** Authorized local asset/protocol URL for media playback. */
   localUrl?: string;
+  /**
+   * Offset inside the media file where this hit's utterance starts, when the
+   * occurrence recorded one. `0` is a real position and is distinct from
+   * absent: an audio hit with no offset must not be seeked, an audio hit at the
+   * start of the file must be.
+   */
+  timestampSeconds?: number;
+  /**
+   * Sealed JPEG frame for the occurrence, re-encoded at read time and bounded by
+   * the backend. Video only, and vetted as an image in its own right, so it can
+   * never carry HTML or a media protocol URL into a poster.
+   */
+  thumbnailUrl?: string;
   truncated?: boolean;
   /** Extra backend-provided key/value rows, already user-safe. */
   details?: Array<{ label: string; value: string }>;

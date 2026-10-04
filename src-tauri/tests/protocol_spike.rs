@@ -66,17 +66,34 @@ const FIXTURE_SIZE: usize = 280_444;
 
 fn copy_real_wav(dest: &Path) -> Vec<u8> {
     let src = repo_root().join(".local/media-fixture").join(FIXTURE_NAME);
-    let bytes = std::fs::read(&src).unwrap_or_else(|e| panic!("fixture {} unreadable: {e:?}", FIXTURE_NAME));
-    assert_eq!(bytes.len(), FIXTURE_SIZE, "fixture size drifted from the manifest");
-    assert_eq!(&bytes[0..4], b"RIFF", "fixture must be a real RIFF container");
-    assert_eq!(&bytes[8..12], b"WAVE", "fixture must be a real WAVE container");
+    let bytes = std::fs::read(&src)
+        .unwrap_or_else(|e| panic!("fixture {} unreadable: {e:?}", FIXTURE_NAME));
+    assert_eq!(
+        bytes.len(),
+        FIXTURE_SIZE,
+        "fixture size drifted from the manifest"
+    );
+    assert_eq!(
+        &bytes[0..4],
+        b"RIFF",
+        "fixture must be a real RIFF container"
+    );
+    assert_eq!(
+        &bytes[8..12],
+        b"WAVE",
+        "fixture must be a real WAVE container"
+    );
     std::fs::create_dir_all(dest).expect("clip dir");
     let out = dest.join(FIXTURE_NAME);
     std::fs::write(&out, &bytes).expect("copy fixture");
     // Byte-for-byte against the untouched source. A hash crate is not a
     // dependency of this crate, so equality against the source bytes is the
     // stronger assertion anyway: it is the exact byte-level manifest claim.
-    assert_eq!(std::fs::read(&out).unwrap(), bytes, "copied fixture must equal the source byte for byte");
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        bytes,
+        "copied fixture must equal the source byte for byte"
+    );
     bytes
 }
 
@@ -110,7 +127,13 @@ fn insert(state: &AppState, path: &Path, name: &str, ext: &str, size: i64) -> St
     let rid = hefty_search::store::record_id(&canonical);
     state
         .store
-        .upsert_record(&rid, &audio_meta(size), &audio_secret(canonical.to_str().unwrap(), name, ext, size), None, None)
+        .upsert_record(
+            &rid,
+            &audio_meta(size),
+            &audio_secret(canonical.to_str().unwrap(), name, ext, size),
+            None,
+            None,
+        )
         .expect("upsert");
     state
         .store
@@ -119,7 +142,11 @@ fn insert(state: &AppState, path: &Path, name: &str, ext: &str, size: i64) -> St
             &[(
                 3.0,
                 7.0,
-                OccurrenceSecret { text: "blue office chair".into(), transcript: true, ..Default::default() },
+                OccurrenceSecret {
+                    text: "blue office chair".into(),
+                    transcript: true,
+                    ..Default::default()
+                },
             )],
         )
         .expect("save occurrences");
@@ -145,7 +172,10 @@ fn guard_token(state: &AppState, id: &str) -> String {
     if record.meta.state != RecordState::Indexed {
         return "state_not_indexed".into();
     }
-    if !matches!(record.meta.kind, hefty_search::model::MediaKind::Audio | hefty_search::model::MediaKind::Video) {
+    if !matches!(
+        record.meta.kind,
+        hefty_search::model::MediaKind::Audio | hefty_search::model::MediaKind::Video
+    ) {
         return "kind_not_media".into();
     }
     if split.is_some() {
@@ -157,7 +187,10 @@ fn guard_token(state: &AppState, id: &str) -> String {
             Ok(o) => o,
             Err(_) => return "ordinal_unparsable".into(),
         };
-        match occs.iter().find(|o| o.record_id == rid && o.ordinal == ordinal) {
+        match occs
+            .iter()
+            .find(|o| o.record_id == rid && o.ordinal == ordinal)
+        {
             Some(o) if o.start_seconds.is_finite() => {}
             Some(_) => return "occurrence_not_finite".into(),
             None => return "no_such_occurrence".into(),
@@ -210,7 +243,10 @@ fn req(method: &str, url: &str, range: Option<&str>) -> tauri::http::Request<Vec
 }
 
 fn header(resp: &tauri::http::Response<Vec<u8>>, name: &str) -> Option<String> {
-    resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
+    resp.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
 }
 
 /// Production-registration probe.
@@ -226,10 +262,8 @@ fn header(resp: &tauri::http::Response<Vec<u8>>, name: &str) -> Option<String> {
 /// accepts this exact closure shape against tauri 2.12.1.
 #[test]
 fn production_registers_the_same_scheme_and_the_same_helper() {
-    let lib = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"),
-    )
-    .expect("lib.rs must be readable");
+    let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+        .expect("lib.rs must be readable");
     assert!(
         lib.contains("register_asynchronous_uri_scheme_protocol(media::MEDIA_SCHEME"),
         "the production builder must register the media scheme on the same constant the tests use"
@@ -245,9 +279,13 @@ fn production_registers_the_same_scheme_and_the_same_helper() {
             "the media path must not open a socket, found {forbidden}"
         );
     }
-    let conf = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"))
-        .expect("tauri.conf.json must be readable");
-    assert!(conf.contains("media-src"), "the CSP must name media-src explicitly");
+    let conf =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"))
+            .expect("tauri.conf.json must be readable");
+    assert!(
+        conf.contains("media-src"),
+        "the CSP must name media-src explicitly"
+    );
     assert!(
         conf.contains("hefty-media:") && conf.contains("hefty-media.localhost"),
         "media-src must allow the custom scheme and the Windows mapped origin"
@@ -280,18 +318,34 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     std::fs::write(outside.join(FIXTURE_NAME), &original).expect("outside copy");
 
     // One state, one selected root, three records. Only the stored paths differ.
-    let state = AppState::open_for_test(case.join("index"), case.join("models"), 0xED).expect("state");
+    let state =
+        AppState::open_for_test(case.join("index"), case.join("models"), 0xED).expect("state");
     state.store.add_folder("rfolder", &library).expect("folder");
 
     let dir_rid = insert(&state, &library, "library", "wav", original.len() as i64);
-    let file_rid = insert(&state, &library.join(FIXTURE_NAME), FIXTURE_NAME, "wav", original.len() as i64);
-    let out_rid = insert(&state, &outside.join(FIXTURE_NAME), FIXTURE_NAME, "wav", original.len() as i64);
+    let file_rid = insert(
+        &state,
+        &library.join(FIXTURE_NAME),
+        FIXTURE_NAME,
+        "wav",
+        original.len() as i64,
+    );
+    let out_rid = insert(
+        &state,
+        &outside.join(FIXTURE_NAME),
+        FIXTURE_NAME,
+        "wav",
+        original.len() as i64,
+    );
     state.refresh_index().expect("refresh");
 
     log("== spike start: constant topology, one root, three records ==");
 
     // SIDE A: the existing fixture shape. Stored path is the library DIRECTORY.
-    let (guard_a, status_a, len_a) = decision(&state, &hefty_search::store::Store::occurrence_id(&dir_rid, 0));
+    let (guard_a, status_a, len_a) = decision(
+        &state,
+        &hefty_search::store::Store::occurrence_id(&dir_rid, 0),
+    );
 
     assert_eq!(
         status_a, 404,
@@ -316,13 +370,18 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
         guard_a, "record_path_not_a_regular_file",
         "Side A must be denied by the regular-file guard, not by something incidental"
     );
-    log(&format!("side_a=denied_guard={guard_a} hypothesis=CONFIRMED_FOR_SIDE_A"));
+    log(&format!(
+        "side_a=denied_guard={guard_a} hypothesis=CONFIRMED_FOR_SIDE_A"
+    ));
 
     // SIDE B: same bytes, same root, same id shape, stored path is the FILE.
     let b_id = hefty_search::store::Store::occurrence_id(&file_rid, 0);
     let (guard_b, status_b, len_b) = decision(&state, &b_id);
     assert_eq!(guard_b, "would_serve", "Side B must pass every guard");
-    assert_eq!(status_b, 200, "a valid regular file inside a selected root must serve 200");
+    assert_eq!(
+        status_b, 200,
+        "a valid regular file inside a selected root must serve 200"
+    );
     assert_eq!(len_b, original.len(), "Side B must return the whole file");
 
     // Same-input-two-ways byte equality, and the response is the real codec
@@ -331,7 +390,11 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     let full = hefty_search::media::serve_media(&state.store, &req("GET", &url_b, None));
     assert_eq!(full.status().as_u16(), 200);
     assert_eq!(full.body().len(), original.len());
-    assert_eq!(full.body().as_slice(), &original, "served bytes must equal the source exactly");
+    assert_eq!(
+        full.body().as_slice(),
+        &original,
+        "served bytes must equal the source exactly"
+    );
     assert_eq!(&full.body()[0..4], b"RIFF");
     assert_eq!(header(&full, "accept-ranges").as_deref(), Some("bytes"));
 
@@ -339,10 +402,14 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     let head = hefty_search::media::serve_media(&state.store, &req("HEAD", &url_b, None));
     assert_eq!(head.status().as_u16(), 200);
     assert!(head.body().is_empty(), "HEAD must not return a body");
-    assert_eq!(header(&head, "content-length").as_deref(), Some(original.len().to_string().as_str()));
+    assert_eq!(
+        header(&head, "content-length").as_deref(),
+        Some(original.len().to_string().as_str())
+    );
 
     // A bounded range: 206 with an exact Content-Range and exact bytes.
-    let range = hefty_search::media::serve_media(&state.store, &req("GET", &url_b, Some("bytes=0-1023")));
+    let range =
+        hefty_search::media::serve_media(&state.store, &req("GET", &url_b, Some("bytes=0-1023")));
     assert_eq!(range.status().as_u16(), 206);
     assert_eq!(range.body().as_slice(), &original[0..1024]);
     assert_eq!(
@@ -352,7 +419,10 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     assert_eq!(header(&range, "content-length").as_deref(), Some("1024"));
 
     // Unsatisfiable range: 416 with bytes */len.
-    let unsat = hefty_search::media::serve_media(&state.store, &req("GET", &url_b, Some("bytes=99999999-")));
+    let unsat = hefty_search::media::serve_media(
+        &state.store,
+        &req("GET", &url_b, Some("bytes=99999999-")),
+    );
     assert_eq!(unsat.status().as_u16(), 416);
     assert_eq!(
         header(&unsat, "content-range").as_deref(),
@@ -364,12 +434,23 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     // `get_preview` hands the renderer is the URL the handler must serve.
     let preview = hefty_search::commands::get_preview_impl(&state, b_id.clone()).expect("preview");
     let preview_url = preview.local_url.expect("audio preview carries a url");
-    assert_eq!(preview_url, url_b, "preview must hand out the canonical media URL");
-    assert!(!preview_url.contains('#'), "the occurrence separator must stay percent-encoded");
-    let decoded = hefty_search::media::decode_media_id_from_url(&preview_url).expect("decode");
-    assert_eq!(decoded, b_id, "preview URL must decode to the same occurrence");
     assert_eq!(
-        hefty_search::media::serve_media(&state.store, &req("GET", &preview_url, None)).status().as_u16(),
+        preview_url, url_b,
+        "preview must hand out the canonical media URL"
+    );
+    assert!(
+        !preview_url.contains('#'),
+        "the occurrence separator must stay percent-encoded"
+    );
+    let decoded = hefty_search::media::decode_media_id_from_url(&preview_url).expect("decode");
+    assert_eq!(
+        decoded, b_id,
+        "preview URL must decode to the same occurrence"
+    );
+    assert_eq!(
+        hefty_search::media::serve_media(&state.store, &req("GET", &preview_url, None))
+            .status()
+            .as_u16(),
         200,
         "the exact URL get_preview hands out must serve"
     );
@@ -378,7 +459,10 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     // CONTROL: identical bytes outside the selected root are denied.
     let out_id = hefty_search::store::Store::occurrence_id(&out_rid, 0);
     let (guard_out, status_out, _) = decision(&state, &out_id);
-    assert_eq!(status_out, 404, "bytes outside the selected root must stay denied");
+    assert_eq!(
+        status_out, 404,
+        "bytes outside the selected root must stay denied"
+    );
     assert_eq!(guard_out, "outside_selected_roots");
 
     // CONTROL: an ordinal that does not exist is denied.
@@ -389,10 +473,14 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
 
     // CONTROL: the directory record is still denied after the root is dropped.
     let file_url = url_b.clone();
-    hefty_search::commands::remove_folder_impl(&state, "rfolder".to_string()).expect("remove folder");
+    hefty_search::commands::remove_folder_impl(&state, "rfolder".to_string())
+        .expect("remove folder");
     state.refresh_index().expect("refresh");
     let (guard_rev, status_rev, _) = decision(&state, &b_id);
-    assert_eq!(status_rev, 404, "removing the folder must revoke byte serving immediately");
+    assert_eq!(
+        status_rev, 404,
+        "removing the folder must revoke byte serving immediately"
+    );
     // `remove_folder_impl` also drops the folder's records, so the id stops
     // resolving before it even reaches the root check. Both reasons are a
     // revocation; what matters is that neither serves bytes.
@@ -427,10 +515,20 @@ fn spike_noncanonical_root_serves_identically_to_canonical_root() {
     for tag in ["canon", "alias"] {
         let d = case.join(tag);
         std::fs::create_dir_all(&d).expect("state dir");
-        let root = if tag == "canon" { library.canonicalize().expect("canon root") } else { alias.clone() };
+        let root = if tag == "canon" {
+            library.canonicalize().expect("canon root")
+        } else {
+            alias.clone()
+        };
         let s = AppState::open_for_test(d.join("index"), d.join("models"), 0xED).expect("state");
         s.store.add_folder("rfolder", &root).expect("folder");
-        let rid = insert(&s, &library.join(FIXTURE_NAME), FIXTURE_NAME, "wav", original.len() as i64);
+        let rid = insert(
+            &s,
+            &library.join(FIXTURE_NAME),
+            FIXTURE_NAME,
+            "wav",
+            original.len() as i64,
+        );
         s.refresh_index().expect("refresh");
         states.push((tag, s, hefty_search::store::Store::occurrence_id(&rid, 0)));
     }
@@ -439,8 +537,16 @@ fn spike_noncanonical_root_serves_identically_to_canonical_root() {
     for (tag, s, id) in &states {
         let url = hefty_search::media::media_url(id);
         let r = hefty_search::media::serve_media(&s.store, &req("GET", &url, None));
-        let row = (*tag, r.status().as_u16(), r.body().len(), guard_token(s, id));
-        log(&format!("root_{tag}: status={} len={} guard={}", row.1, row.2, row.3));
+        let row = (
+            *tag,
+            r.status().as_u16(),
+            r.body().len(),
+            guard_token(s, id),
+        );
+        log(&format!(
+            "root_{tag}: status={} len={} guard={}",
+            row.1, row.2, row.3
+        ));
         outcomes.push(row);
     }
 
@@ -470,11 +576,16 @@ fn the_produced_url_is_the_form_this_platform_resolves() {
         url.starts_with(expected_prefix),
         "on this target the producer must emit {expected_prefix}, got {url}"
     );
-    assert!(url.contains("%23"), "the occurrence separator must stay encoded");
+    assert!(
+        url.contains("%23"),
+        "the occurrence separator must stay encoded"
+    );
     assert_eq!(
         hefty_search::media::decode_media_id_from_url(&url).as_deref(),
         Some(id),
         "the emitted URL must decode back to the exact id"
     );
-    log(&format!("platform_url_prefix={expected_prefix} round_trip=ok"));
+    log(&format!(
+        "platform_url_prefix={expected_prefix} round_trip=ok"
+    ));
 }

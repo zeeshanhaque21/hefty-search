@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { createFixtureBackend, filterFixtures } from '../../src/lib/fixtureBackend';
 import { FIXTURE_RESULTS } from '../../src/lib/fixtures';
@@ -50,6 +50,52 @@ describe('fixture backend', () => {
     const status = await backend.prepareModels();
     expect(status.ready).toBe(true);
     expect(status.progress).toBe(1);
+  });
+});
+
+/**
+ * `?fixtureMedia=1` points two synthetic results at the project's own real media
+ * fixture so the browser player can be exercised against real bytes. It is off
+ * unless asked for, so a plain checkout previews metadata only and says so.
+ */
+describe('fixture backend real media seam', () => {
+  const VIDEO_ID = 'fixture-7';
+  const AUDIO_ID = 'fixture-8';
+  const PHOTO_ID = 'fixture-0';
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('answers metadata only unless the flag is set', async () => {
+    const preview = await createFixtureBackend().getPreview(VIDEO_ID);
+    expect(preview.localUrl).toMatch(/^data:image\//);
+    expect(preview.thumbnailUrl).toBeUndefined();
+  });
+
+  it('serves the real clip for the video result and keeps its own offset', async () => {
+    window.history.replaceState({}, '', '/?fixtureMedia=1');
+    const preview = await createFixtureBackend().getPreview(VIDEO_ID);
+    expect(preview.localUrl).toContain('/.local/media-fixture/clip-001.mp4');
+    // The offset is the one the synthetic index already carried, not invented.
+    expect(preview.timestampSeconds).toBe(7.5);
+    expect(preview.thumbnailUrl).toContain('frame-7.5s.jpg');
+    // The duration is deliberately absent: the browser reports its own.
+    expect(preview.durationSeconds).toBeUndefined();
+  });
+
+  it('serves the real audio with no poster', async () => {
+    window.history.replaceState({}, '', '/?fixtureMedia=1');
+    const preview = await createFixtureBackend().getPreview(AUDIO_ID);
+    expect(preview.localUrl).toContain('/.local/media-fixture/audio-001.wav');
+    expect(preview.thumbnailUrl).toBeUndefined();
+  });
+
+  it('leaves photos and documents exactly as they were', async () => {
+    window.history.replaceState({}, '', '/?fixtureMedia=1');
+    const preview = await createFixtureBackend().getPreview(PHOTO_ID);
+    expect(preview.kind).toBe('photo');
+    expect(preview.localUrl).toMatch(/^data:image\//);
   });
 });
 

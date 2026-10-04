@@ -7,7 +7,7 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
-Disjoint Space Bunny media-protocol and frontend playback lanes continue; fresh Muse digest review is rate-limited without a verdict.
+Disjoint Space Bunny media-protocol, frontend playback, and native metadata transport-proof lanes continue; fresh Muse digest review is rate-limited without a verdict.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -34,6 +34,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Timestamped media indexing/search | Timed retrieval/resolver repair reported; URI success path fails; fresh diagnostic spike active | Space Bunny backend |
 | Model loading latency | Coordinator pinned input, 56 ordinary tests and cache controls pass; FFI reviewer rate-limited and app timing open | Coordinator / blocked Muse |
 | Media preview UI | Timestamped source URL, poster, and browser playback/seek integration active; native protocol acceptance pending | Space Bunny UI |
+| Media metadata transport | Production preview wrapper proof and possible scalar-handler probe gap reproduction active | Space Bunny harness |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -81,6 +82,8 @@ The profile test is now opt-in, and coordinator checks pass the actual pinned to
 Exact execution and fresh digest-review boundaries are in docs/verification/037-coordinator-digest-cache-gates.md.
 The frontend owner is now implementing media URL vetting, cached poster use, and timestamped player seek with real selected-fixture browser decoding.
 That browser lane does not establish native protocol or rendered desktop acceptance.
+The coordinator found a possible unknown-handler false-positive in the existing scalar transport tests and assigned a disjoint production-wrapper media probe.
+Its source-level hypothesis, owned paths, and proof boundaries are recorded in docs/verification/038-media-transport-probe-assignment.md.
 
 ## Backend handoff
 

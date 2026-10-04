@@ -52,6 +52,26 @@ export type UrlVerdict =
   | { ok: false; reason: RejectedReason };
 
 /**
+ * The path exactly as the caller wrote it, boundaries only.
+ *
+ * This is not decoding anything. `new URL` resolves `.` and `..` for a
+ * non-special scheme, so `hefty-media://localhost/../secrets` comes back with a
+ * harmless `pathname` of `/secrets`; judging the parsed path alone would accept a
+ * URL whose literal text walks out of the id. The raw text still has to satisfy
+ * the same shape the parsed path would.
+ */
+function rawPath(url: string): string {
+  const authorityStart = url.indexOf('://');
+  if (authorityStart < 0) return '';
+  const authority = url.slice(authorityStart + 3);
+  const slash = authority.indexOf('/');
+  if (slash < 0) return '';
+  const rest = authority.slice(slash);
+  const boundary = rest.search(/[?#]/);
+  return boundary < 0 ? rest : rest.slice(0, boundary);
+}
+
+/**
  * The `hefty-media` target schema, checked with the standard URL parser and
  * nothing else.
  *
@@ -73,9 +93,8 @@ function vetMediaTarget(parsed: URL, url: string): UrlVerdict {
   if (parsed.username !== '' || parsed.password !== '') return { ok: false, reason: 'malformed' };
   if (parsed.hash !== '') return { ok: false, reason: 'malformed' };
   if (parsed.search !== '') return { ok: false, reason: 'malformed' };
-  // `pathname` is not decoded here on purpose: it is exactly what was on the
-  // wire, so `%2F` and `%00` stay visible as the malformed input they are.
-  if (!OPAQUE_ID.test(parsed.pathname.slice(1))) return { ok: false, reason: 'malformed' };
+  // `%2F` and `%00` stay visible here as the malformed input they are.
+  if (!OPAQUE_ID.test(rawPath(url).slice(1))) return { ok: false, reason: 'malformed' };
 
   return { ok: true, url };
 }

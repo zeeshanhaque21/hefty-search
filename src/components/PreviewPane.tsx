@@ -9,6 +9,7 @@ import {
 import { KIND_SINGULAR } from '../lib/query';
 import { rejectionMessage, vetPreviewUrl } from '../lib/previewUrl';
 import { AlertIcon, CloseIcon, KeyboardIcon } from './Icons';
+import { MediaPlayer } from './MediaPlayer';
 import { Thumb } from './Thumb';
 
 interface PreviewPaneProps {
@@ -55,17 +56,26 @@ export function PreviewPane({ preview, loading, error, onClose, onNext, onPrevio
     if (!preview) return null;
 
     // F8: the URL is vetted before it reaches a media element. A rejected URL
-    // falls back to metadata plus a reason, never to an unvetted src.
+    // falls back to metadata plus a reason, never to an unvetted src. The player
+    // vets its own source again on the way in; the verdict here decides only
+    // whether there is anything to hand it.
     const verdict = vetPreviewUrl(preview.localUrl);
     const mediaUrl = verdict.ok ? verdict.url : null;
 
     const media = mediaUrl ? (
       preview.kind === 'photo' ? (
         <img className="preview-image" src={mediaUrl} alt={preview.name} />
-      ) : preview.kind === 'video' ? (
-        <video className="preview-video" src={mediaUrl} controls preload="metadata" />
-      ) : preview.kind === 'audio' ? (
-        <audio className="preview-audio" src={mediaUrl} controls preload="metadata" />
+      ) : preview.kind === 'video' || preview.kind === 'audio' ? (
+        <MediaPlayer
+          kind={preview.kind}
+          name={preview.name}
+          src={mediaUrl}
+          posterSrc={preview.thumbnailUrl}
+          // The occurrence offset is the utterance start, and the key is what
+          // makes it a one-time seek per source instead of per render.
+          seekKey={`${preview.id}|${mediaUrl}`}
+          seekSeconds={preview.timestampSeconds}
+        />
       ) : null
     ) : null;
 

@@ -90,6 +90,47 @@ function matchesDate(result: SearchResult, dateFrom?: string, dateTo?: string): 
   return true;
 }
 
+/**
+ * Real media for two synthetic results, so a browser can exercise the real
+ * `<audio>`/`<video>` path against real bytes.
+ *
+ * This is a development and test seam, not a runtime feature. It is off unless
+ * the page was opened with `?fixtureMedia=1`, it only ever points at files that
+ * already exist in this repository's `.local/media-fixture/`, and it invents
+ * nothing: the offset is the one the synthetic index already carried, the
+ * duration is left to the browser to report from the file itself, and no
+ * transcript is fabricated. Without the flag the fixture backend answers with
+ * metadata only, which is what a fresh checkout shows.
+ *
+ * The native path never reaches this file: inside the Tauri runtime the real
+ * adapter is selected instead, and it hands back the `hefty-media` URL.
+ */
+const MEDIA_FIXTURE_FILES: Record<string, { file: string; poster?: string }> = {
+  'fixture-7': { file: 'clip-001.mp4', poster: 'ui-media-preview/frame-7.5s.jpg' },
+  'fixture-8': { file: 'audio-001.wav' },
+};
+
+function mediaFixtureEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('fixtureMedia') === '1';
+}
+
+/** An origin-qualified loopback URL for a file that ships with this repository. */
+function mediaFixtureUrl(relative: string): string {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return `${origin}/.local/${relative}`;
+}
+
+function mediaFixtureFor(resultId: string): { localUrl: string; thumbnailUrl?: string } | null {
+  if (!mediaFixtureEnabled()) return null;
+  const entry = MEDIA_FIXTURE_FILES[resultId];
+  if (!entry) return null;
+  return {
+    localUrl: mediaFixtureUrl(`media-fixture/${entry.file}`),
+    ...(entry.poster ? { thumbnailUrl: mediaFixtureUrl(entry.poster) } : {}),
+  };
+}
+
 export function filterFixtures(
   request: SearchRequest,
   pool: readonly SearchResult[] = FIXTURE_RESULTS,
@@ -207,6 +248,10 @@ export function createFixtureBackend(overrides: Partial<Backend> = {}): Backend 
     async getPreview(resultId) {
       const result = FIXTURE_RESULTS.find((entry) => entry.id === resultId);
       if (!result) throw new BackendError('get_preview', `No indexed record for ${resultId}.`);
+      // A synthetic image is not playable media, so `thumbnailUrl` is only used
+      // as a source for kinds that cannot play one. With the opt-in media seam a
+      // video or audio result gets the real file instead, plus the sealed frame.
+      const real = mediaFixtureFor(resultId);
       const preview: PreviewPayload = {
         id: result.id,
         path: result.path,
@@ -214,7 +259,7 @@ export function createFixtureBackend(overrides: Partial<Backend> = {}): Backend 
         kind: result.kind,
         modifiedAt: result.modifiedAt,
         sizeBytes: result.sizeBytes,
-        localUrl: result.thumbnailUrl,
+        localUrl: real?.localUrl ?? result.thumbnailUrl,
         text: result.snippet,
         textKind: result.kind === 'document' ? 'text' : 'none',
         details: [
@@ -222,6 +267,8 @@ export function createFixtureBackend(overrides: Partial<Backend> = {}): Backend 
           { label: 'Indexed id', value: result.id },
         ],
       };
+      if (result.timestampSeconds !== undefined) preview.timestampSeconds = result.timestampSeconds;
+      if (real?.thumbnailUrl) preview.thumbnailUrl = real.thumbnailUrl;
       return preview;
     },
 

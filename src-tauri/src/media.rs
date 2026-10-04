@@ -392,7 +392,10 @@ pub fn media_url(result_id: &str) -> String {
 /// Windows and Android map the custom scheme onto an `http(s)` localhost host.
 #[cfg(windows)]
 pub fn media_url(result_id: &str) -> String {
-    format!("http://{MEDIA_SCHEME}.localhost/{}", encode_media_id(result_id))
+    format!(
+        "http://{MEDIA_SCHEME}.localhost/{}",
+        encode_media_id(result_id)
+    )
 }
 
 /// How many media requests may be in flight at once.
@@ -424,7 +427,9 @@ pub const APPROVED_MEDIA_ORIGINS: &[&str] = &[
 
 /// Whether an `Origin` header value, if present, is one of ours.
 pub fn origin_is_approved(origin: &str) -> bool {
-    APPROVED_MEDIA_ORIGINS.iter().any(|o| o.eq_ignore_ascii_case(origin))
+    APPROVED_MEDIA_ORIGINS
+        .iter()
+        .any(|o| o.eq_ignore_ascii_case(origin))
 }
 
 /// Extract the opaque id from a media URL, or `None` if it is not one.
@@ -433,19 +438,13 @@ pub fn origin_is_approved(origin: &str) -> bool {
 /// renderer may hand back either. Rejects a URL carrying a query, a second path
 /// segment, or an id outside the known alphabet.
 pub fn decode_media_id_from_url(url: &str) -> Option<String> {
-    let rest = if let Some(r) = url.strip_prefix(&format!("{MEDIA_SCHEME}://localhost/")) {
-        r
-    } else if let Some(r) = url.strip_prefix(&format!("http://{MEDIA_SCHEME}.localhost/")) {
-        r
-    } else if let Some(r) = url.strip_prefix(&format!("https://{MEDIA_SCHEME}.localhost/")) {
-        r
-    } else if let Some(r) = url.strip_prefix(&format!("{MEDIA_SCHEME}://media/")) {
-        // Accepted so an older stored URL still resolves, but the canonical form
-        // produced above is the localhost host.
-        r
-    } else {
-        return None;
-    };
+    let rest = url
+        .strip_prefix(&format!("{MEDIA_SCHEME}://localhost/"))
+        .or_else(|| url.strip_prefix(&format!("http://{MEDIA_SCHEME}.localhost/")))
+        .or_else(|| url.strip_prefix(&format!("https://{MEDIA_SCHEME}.localhost/")))
+        // The legacy host is accepted so an older stored URL still resolves, but
+        // the canonical form produced above is the localhost host.
+        .or_else(|| url.strip_prefix(&format!("{MEDIA_SCHEME}://media/")))?;
     // No query, no fragment, exactly one path segment.
     if rest.contains('?') || rest.contains('#') || rest.contains('/') || rest.is_empty() {
         return None;
@@ -519,11 +518,15 @@ fn decode_media_id(encoded: &str) -> Option<String> {
 pub fn parse_range_header(header: &str, len: usize) -> Result<(usize, usize), MediaHttpError> {
     let spec = header.trim();
     let Some(rest) = spec.strip_prefix("bytes=") else {
-        return Err(MediaHttpError::bad_request("Only byte ranges are supported."));
+        return Err(MediaHttpError::bad_request(
+            "Only byte ranges are supported.",
+        ));
     };
     // Exactly one range. A comma means a multi-range request.
     if rest.contains(',') {
-        return Err(MediaHttpError::bad_request("Multiple ranges are not supported."));
+        return Err(MediaHttpError::bad_request(
+            "Multiple ranges are not supported.",
+        ));
     }
     let Some((raw_start, raw_end)) = rest.split_once('-') else {
         return Err(MediaHttpError::bad_request("Malformed byte range."));
@@ -589,7 +592,11 @@ pub struct MediaHttpError {
 
 impl MediaHttpError {
     fn bad_request(message: &str) -> Self {
-        Self { status: 400, message: message.to_string(), content_range: None }
+        Self {
+            status: 400,
+            message: message.to_string(),
+            content_range: None,
+        }
     }
 
     fn unsatisfiable(len: usize) -> Self {
@@ -614,8 +621,13 @@ impl MediaHttpError {
 /// Record ids are `r` followed by lowercase hex. Anything else, including a
 /// string that merely contains one, is refused rather than trimmed.
 fn is_plain_record_id(id: &str) -> bool {
-    let Some(hex) = id.strip_prefix('r') else { return false };
-    hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    let Some(hex) = id.strip_prefix('r') else {
+        return false;
+    };
+    hex.len() == 16
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Content types this protocol will serve.
@@ -724,7 +736,11 @@ fn try_serve(
     // GET and HEAD only. No POST, no OPTIONS, no method override.
     let method = req.method();
     if method != tauri::http::Method::GET && method != tauri::http::Method::HEAD {
-        return Err(MediaHttpError { status: 405, message: "Only GET and HEAD are supported.".into(), content_range: None });
+        return Err(MediaHttpError {
+            status: 405,
+            message: "Only GET and HEAD are supported.".into(),
+            content_range: None,
+        });
     }
     let is_head = method == tauri::http::Method::HEAD;
 
@@ -749,24 +765,35 @@ fn try_serve(
     let id = if !full.contains("://") {
         // Bare path form: it must be a single segment under the media scheme.
         if full.contains('?') {
-            return Err(MediaHttpError::bad_request("This endpoint takes no query parameters."));
+            return Err(MediaHttpError::bad_request(
+                "This endpoint takes no query parameters.",
+            ));
         }
-        decode_media_id_from_url(&format!("{MEDIA_SCHEME}://localhost/{}", full.trim_start_matches('/')))
-            .or_else(|| decode_media_id_from_url(&format!("{MEDIA_SCHEME}://localhost/{full}")))
+        decode_media_id_from_url(&format!(
+            "{MEDIA_SCHEME}://localhost/{}",
+            full.trim_start_matches('/')
+        ))
+        .or_else(|| decode_media_id_from_url(&format!("{MEDIA_SCHEME}://localhost/{full}")))
     } else {
         // A query string has no meaning here and is a smuggling vector.
         if full.contains('?') {
-            return Err(MediaHttpError::bad_request("This endpoint takes no query parameters."));
+            return Err(MediaHttpError::bad_request(
+                "This endpoint takes no query parameters.",
+            ));
         }
         decode_media_id_from_url(&full)
     };
     let _ = bare_path;
     let id = id.ok_or_else(MediaHttpError::not_found)?;
 
-    let (path, ext, kind) = resolve_media_source(store, &id).ok_or_else(MediaHttpError::not_found)?;
+    let (path, ext, kind) =
+        resolve_media_source(store, &id).ok_or_else(MediaHttpError::not_found)?;
 
-    let ct = content_type_for(kind, &ext)
-        .ok_or_else(|| MediaHttpError { status: 415, message: "This file type is not served for playback.".into(), content_range: None })?;
+    let ct = content_type_for(kind, &ext).ok_or_else(|| MediaHttpError {
+        status: 415,
+        message: "This file type is not served for playback.".into(),
+        content_range: None,
+    })?;
 
     let meta = std::fs::metadata(&path).map_err(|_| MediaHttpError::not_found())?;
     let len = meta.len();
@@ -794,7 +821,9 @@ fn try_serve(
             builder = builder.status(200).header("Content-Length", len);
             if is_head {
                 // Truthful metadata, and no read or allocation at all.
-                return builder.body(Vec::new()).map_err(|_| MediaHttpError::not_found());
+                return builder
+                    .body(Vec::new())
+                    .map_err(|_| MediaHttpError::not_found());
             }
             let body = read_bounded(&path, 0, len as usize)?;
             builder.body(body).map_err(|_| MediaHttpError::not_found())
@@ -804,10 +833,15 @@ fn try_serve(
             let n = end - start;
             builder = builder
                 .status(206)
-                .header("Content-Range", format!("bytes {}-{}/{}", start, end - 1, len))
+                .header(
+                    "Content-Range",
+                    format!("bytes {}-{}/{}", start, end - 1, len),
+                )
                 .header("Content-Length", n);
             if is_head {
-                return builder.body(Vec::new()).map_err(|_| MediaHttpError::not_found());
+                return builder
+                    .body(Vec::new())
+                    .map_err(|_| MediaHttpError::not_found());
             }
             let body = read_bounded(&path, start, end)?;
             builder.body(body).map_err(|_| MediaHttpError::not_found())
@@ -817,11 +851,19 @@ fn try_serve(
 
 /// Read at most one bounded chunk. Never allocates the whole file, and never
 /// trusts the requested length without re-checking the file's real size.
-fn read_bounded(path: &std::path::Path, start: usize, end: usize) -> Result<Vec<u8>, MediaHttpError> {
+fn read_bounded(
+    path: &std::path::Path,
+    start: usize,
+    end: usize,
+) -> Result<Vec<u8>, MediaHttpError> {
     use std::io::{Read as _, Seek as _};
     let want = end.saturating_sub(start);
     if want == 0 || want > MAX_BODY_BYTES {
-        return Err(MediaHttpError { status: 413, message: "Requested range is too large.".into(), content_range: None });
+        return Err(MediaHttpError {
+            status: 413,
+            message: "Requested range is too large.".into(),
+            content_range: None,
+        });
     }
     // Re-stat after the index was consulted, so a file that shrank or was
     // replaced cannot make us read past its end.
@@ -835,11 +877,14 @@ fn read_bounded(path: &std::path::Path, start: usize, end: usize) -> Result<Vec<
 
     let mut f = std::fs::File::open(path).map_err(|_| MediaHttpError::not_found())?;
     // Seek with checked arithmetic; a negative or wrapping offset is refused.
-    let offset = u64::try_from(start).map_err(|_| MediaHttpError::bad_request("Invalid offset."))?;
-    f.seek(std::io::SeekFrom::Start(offset)).map_err(|_| MediaHttpError::not_found())?;
+    let offset =
+        u64::try_from(start).map_err(|_| MediaHttpError::bad_request("Invalid offset."))?;
+    f.seek(std::io::SeekFrom::Start(offset))
+        .map_err(|_| MediaHttpError::not_found())?;
 
     let mut buf = vec![0u8; n];
-    f.read_exact(&mut buf).map_err(|_| MediaHttpError::not_found())?;
+    f.read_exact(&mut buf)
+        .map_err(|_| MediaHttpError::not_found())?;
     Ok(buf)
 }
 
@@ -868,23 +913,33 @@ fn resolve_media_source(
     if record.meta.state != crate::store::RecordState::Indexed {
         return None;
     }
-    if !matches!(record.meta.kind, crate::model::MediaKind::Audio | crate::model::MediaKind::Video) {
+    if !matches!(
+        record.meta.kind,
+        crate::model::MediaKind::Audio | crate::model::MediaKind::Video
+    ) {
         return None;
     }
     // When the id names an occurrence, that occurrence must exist, belong to
     // this record, and carry a finite timestamp.
     if let Some((_, ordinal)) = &split {
         let (occurrences, _) = store.load_occurrences().ok()?;
-        let occ = occurrences.iter().find(|o| o.record_id == record_id && o.ordinal == *ordinal)?;
+        let occ = occurrences
+            .iter()
+            .find(|o| o.record_id == record_id && o.ordinal == *ordinal)?;
         if !occ.start_seconds.is_finite() {
             return None;
         }
     }
     // Re-resolve against the live root list: this is the check that makes a
     // removed folder, a swapped symlink, or a moved file stop serving.
-    let roots: Vec<std::path::PathBuf> = store.folders().ok()?.into_iter().map(|(_, p)| p).collect();
+    let roots: Vec<std::path::PathBuf> =
+        store.folders().ok()?.into_iter().map(|(_, p)| p).collect();
     let path = crate::actions::resolve_indexed(&record.secret.path, &roots).ok()?;
-    Some((path, record.secret.extension.to_ascii_lowercase(), record.meta.kind))
+    Some((
+        path,
+        record.secret.extension.to_ascii_lowercase(),
+        record.meta.kind,
+    ))
 }
 
 /// The response used when the handler itself could not run: the worker thread
