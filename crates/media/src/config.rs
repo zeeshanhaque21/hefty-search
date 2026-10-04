@@ -1,6 +1,6 @@
 //! Engine configuration: external tool paths, model identity, scratch space, bounds.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,14 +19,6 @@ impl FrameFormat {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Jpeg => "jpg",
-            Self::Png => "png",
-        }
-    }
-
-    /// `ffmpeg` codec name for this format.
-    fn ffmpeg_codec(self) -> &'static str {
-        match self {
-            Self::Jpeg => "mjpeg",
             Self::Png => "png",
         }
     }
@@ -101,14 +93,25 @@ pub struct MediaEngineConfig {
     pub asr_model_path: PathBuf,
     /// Pinned SHA-256 for [`Self::asr_model_path`]. Verified on every run.
     pub asr_model_sha256: Option<String>,
-    /// Directory for intermediate PCM and frame files. Removed after each run.
+    /// Directory for intermediate PCM and the recognizer's JSON. Removed after
+    /// each run, so a failed or abandoned extraction leaves no private media behind.
     pub scratch_dir: PathBuf,
+    /// Directory that receives sampled frames.
+    ///
+    /// `None` writes frames into the run scratch directory, which is deleted when
+    /// the call returns: the timestamps in the result remain usable for seeking,
+    /// but the bytes are gone. Callers that embed frames must supply a durable
+    /// directory here and own its cleanup.
+    pub frame_output_dir: Option<PathBuf>,
     /// Wall-clock budget per external process.
     pub tool_budget_ms: u64,
     /// Spoken language hint passed to `whisper-cli`.
     pub language: String,
     /// Decoder thread count passed to `whisper-cli`.
     pub asr_threads: u32,
+    /// Beam width passed to `whisper-cli`. 5 is the recognizer default and the
+    /// setting the measured transcript quality was taken with.
+    pub asr_best_of: u32,
     /// Seconds between sampled frames.
     pub frame_interval_seconds: f64,
     /// Encoding for sampled frames.
@@ -126,9 +129,11 @@ impl Default for MediaEngineConfig {
             asr_model_path: PathBuf::from("ggml-base.en.bin"),
             asr_model_sha256: None,
             scratch_dir: std::env::temp_dir().join("hefty-media"),
+            frame_output_dir: None,
             tool_budget_ms: DEFAULT_TOOL_BUDGET_MS,
             language: "en".to_owned(),
             asr_threads: 4,
+            asr_best_of: 5,
             frame_interval_seconds: 4.0,
             frame_format: FrameFormat::Jpeg,
             bounds: MediaBounds::default(),
@@ -169,6 +174,16 @@ impl MediaEngineConfig {
         self
     }
 
+    /// Retain sampled frames in a caller-owned directory.
+    ///
+    /// Required for any caller that embeds frames: without it the frames are
+    /// written to scratch and removed when the extraction call returns.
+    #[must_use]
+    pub fn with_frame_output_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.frame_output_dir = Some(dir.into());
+        self
+    }
+
     /// Explicit tool paths, for bundled binaries on a packaged install.
     #[must_use]
     pub fn with_tool_paths(
@@ -182,22 +197,12 @@ impl MediaEngineConfig {
         self.whisper_cli_path = whisper_cli.into();
         self
     }
-
-    /// Paths that must never appear in an error message.
-    pub(crate) fn private_paths(&self) -> Vec<&Path> {
-        let mut paths = vec![self.asr_model_path.as_path()];
-        paths.extend(self.bounds_check_targets());
-        paths
-    }
-
-    /// Input paths the engine was pointed at, appended by the caller at run time.
-    fn bounds_check_targets(&self) -> Vec<&Path> {
-        vec![self.scratch_dir.as_path()]
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -212,7 +217,6 @@ mod tests {
     fn frame_format_extensions_and_codecs_differ() {
         assert_eq!(FrameFormat::Jpeg.extension(), "jpg");
         assert_eq!(FrameFormat::Png.extension(), "png");
-        assert_ne!(FrameFormat::Jpeg.ffmpeg_codec(), FrameFormat::Png.ffmpeg_codec());
         assert!(!FrameFormat::Jpeg.quality_args().is_empty());
         assert!(FrameFormat::Png.quality_args().is_empty());
     }

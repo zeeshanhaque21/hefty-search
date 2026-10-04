@@ -176,8 +176,8 @@ pub fn index_file(
 
     let mut extracted: Extracted = extract::extract(&canonical, kind)?;
 
-    // OCR for screenshots, scans and image-only documents. An unavailable OCR
-    // backend becomes a per-file warning, never invented text.
+    // OCR for images and image-only documents. An unavailable OCR backend
+    // becomes a per-file warning, never invented text.
     if needs_ocr(&extracted, kind, &name, &ext) {
         match ocr::recognize(&canonical) {
             Ok(o) => {
@@ -269,17 +269,32 @@ fn file_timestamp(metadata: &std::fs::Metadata) -> Option<f64> {
         .map(|d| d.as_secs_f64())
 }
 
-/// OCR applies to images with no text layer and to scanned documents.
-fn needs_ocr(e: &Extracted, kind: MediaKind, name: &str, ext: &str) -> bool {
+/// Whether this file should be run through the OCR boundary.
+///
+/// Every supported image inside an explicitly selected root qualifies. The
+/// previous gate also required the filename to look like a scan ("scan",
+/// "invoice", "screenshot", ...), which silently excluded camera photos and
+/// hashed or generated image names. A filename is not evidence about pixel
+/// content, so a user who selected a folder of screenshots could not search
+/// their text.
+///
+/// Cost is bounded rather than avoided: OCR runs through the same compiled local
+/// helper, honours the existing byte and pixel caps, and a textless image simply
+/// returns no text. Scoping stays safe because `index_file` resolves every path
+/// inside the selected root before this point, so foreign or unselected paths
+/// are never handed to the helper.
+///
+/// `should_ocr` is retained as a documented seam for a future user-selectable
+/// performance knob; it no longer gates eligibility by default.
+fn needs_ocr(e: &Extracted, kind: MediaKind, _name: &str, _ext: &str) -> bool {
+    // A document with no embedded text layer still needs OCR, as before.
     if e.needs_scan_fallback {
         return true;
     }
-    if kind != MediaKind::Photo {
-        return false;
-    }
-    // Only OCR when the file plausibly contains text. Running Vision over every
-    // photograph would make indexing unusably slow.
-    ocr::should_ocr(name, ext) || e.ocr
+    // Images carry no text layer at all, so they always go through Vision.
+    // Documents that DID yield text are not re-OCR'd: the extraction already
+    // succeeded and re-running Vision would only cost time.
+    kind == MediaKind::Photo
 }
 
 /// A running scan.

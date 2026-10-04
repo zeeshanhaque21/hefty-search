@@ -10,7 +10,8 @@ Required Muse backend/native-transport and downloader reviews are rate-limited, 
 Disjoint Space Bunny visual-panel and media-extraction builds continue.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
-The backend builder is now addressing the demonstrated OCR filename-eligibility gap using real neutral-filename image retrieval.
+Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
+The actual ARM64 debug native executable compiled offline but was not launched or bundled.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
 All nine original UI correctness findings now have fresh independent acceptance.
 The final folder-scope repair passed coordinator-run development checks with 151 tests and independent Muse scope review.
@@ -26,10 +27,10 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
-| Tauri backend and encrypted index | Coordinator: 161 unit + 14 integration green; neutral-image OCR coverage active; Muse blocked | Space Bunny / Coordinator |
+| Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Portable local inference and verified model setup | Independent core PASS; download hardening green in builder checks; fresh critic rate-limited | Muse download critic |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
-| Audio/video extraction | Real local ASR and timestamped frame slice active; backend integration later | Space Bunny media |
+| Audio/video extraction | Real ASR/frame extraction reported; default frame-lifetime repair active; critic blocked | Space Bunny media |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -37,6 +38,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 Real semantic indexing/search has passed in builder execution, but independent backend acceptance and a launched native app remain open.
 No visual parity or Windows runtime pass is claimed.
+Native executable compilation is recorded in docs/verification/021-native-executable-build.md and is not a launched-app pass.
 The native inspection preflight found the macOS console locked; details and the user-unlock requirement are in docs/verification/013-desktop-inspection-preflight.md.
 Review capacity and the namespace correction assignment are recorded in docs/verification/016-review-capacity-blocker.md.
 The namespace correction handoff passed builder checks without accessing personal/reference state; evidence and remaining built-app gates are in docs/verification/017-native-namespace-handoff.md.
@@ -44,6 +46,8 @@ The coordinator then passed the representative indexing sample, 158 library test
 Exact commands, isolation paths, and the subsequent unverified Unicode hypothesis are recorded in docs/verification/018-coordinator-backend-checks.md.
 That hypothesis subsequently reproduced a real panic and passed a root-fix regression, with current evidence and the next OCR slice recorded in docs/verification/019-unicode-snippet-regression.md.
 WIP 80da005 includes the subsequent in-progress OCR tests; the historical coordinator 161/14/6 pass does not claim those new tests are green.
+The subsequent neutral-image OCR repair passed coordinator representative and full suites, as recorded in docs/verification/020-neutral-image-ocr.md.
+The media extraction handoff and current frame-lifetime repair are recorded in docs/verification/022-media-extraction-handoff.md.
 
 ## Backend handoff
 

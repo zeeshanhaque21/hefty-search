@@ -21,7 +21,7 @@ pub fn redact_paths(text: &str, paths: &[&Path]) -> String {
         .map(|p| p.as_os_str().to_string_lossy().into_owned())
         .filter(|p| !p.is_empty())
         .collect();
-    owned.sort_by(|a, b| b.len().cmp(&a.len()));
+    owned.sort_by_key(|path| std::cmp::Reverse(path.len()));
 
     let mut out = text.to_owned();
     for path in owned {
@@ -171,7 +171,10 @@ mod tests {
 
     #[test]
     fn redacts_absolute_paths_to_file_name() {
-        let out = redact_paths("cannot open /home/alice/Media/clip.mp4", &[Path::new("/home/alice/Media/clip.mp4")]);
+        let out = redact_paths(
+            "cannot open /home/alice/Media/clip.mp4",
+            &[Path::new("/home/alice/Media/clip.mp4")],
+        );
         assert_eq!(out, "cannot open clip.mp4");
     }
 

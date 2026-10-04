@@ -38,6 +38,9 @@ The backend builder now reports [154 unit tests, 13 integration tests, real Visi
 The atomic partial-settings repair and 14 production-wrapper transport tests now pass builder checks; independent backend acceptance and a launched native app are still required.
 The coordinator subsequently passed [158 backend library tests, thirteen integration tests, six namespace tests, and fourteen production-wrapper transport tests](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/018-coordinator-backend-checks.md).
 The latest snippet repair passed [161 library tests, fourteen integration tests, and six namespace tests](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/019-unicode-snippet-regression.md) in coordinator execution after reproducing a real Unicode panic.
+The later [neutral-image OCR gate](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/020-neutral-image-ocr.md) passed 161 library tests, sixteen integration tests, and six namespace tests in coordinator execution.
+The coordinator [compiled the native ARM64 debug executable offline](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/021-native-executable-build.md), but did not launch or bundle it.
+Real media extraction is reported, with frame-lifetime repair, independent review, backend search/seek, and tool bundling still open.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 
