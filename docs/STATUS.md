@@ -7,7 +7,7 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
-Disjoint Space Bunny native-viewport, media-protocol, and inference-load diagnosis lanes continue.
+Disjoint Space Bunny media-protocol and frontend playback lanes continue; fresh Muse digest review is rate-limited without a verdict.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -26,13 +26,14 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Coordinator 174 tests + eight E2E pass; expanded metadata clips results in new regression; repair active | Space Bunny UI / blocked Muse |
+| Frontend and desktop search UX | Coordinator 174 tests + nine E2E pass; expanded metadata and helper typecheck repaired; Muse blocked | Coordinator / blocked Muse |
 | Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Timestamped media indexing/search | Timed retrieval/resolver repair reported; URI success path fails; fresh diagnostic spike active | Space Bunny backend |
-| Model loading latency | Builder release candidate reports 5.3-second load; macOS digest FFI and app-path timing unaccepted | Coordinator / blocked Muse |
+| Model loading latency | Coordinator pinned input, 56 ordinary tests and cache controls pass; FFI reviewer rate-limited and app timing open | Coordinator / blocked Muse |
+| Media preview UI | Timestamped source URL, poster, and browser playback/seek integration active; native protocol acceptance pending | Space Bunny UI |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -72,6 +73,14 @@ Coordinator C/SDK ABI checks pass; compiled Rust layout, cache-independent diges
 The console remains locked; exact preflight scope and test-coverage limitations are recorded in docs/verification/033-coordinator-digest-abi-preflight.md.
 Frontend CI failed exact WIP commit ff8da6c on an unused helper parameter introduced by the coordinator's stricter hit test.
 The active UI owner is repairing it without weakening the assertion; exact remote evidence is in docs/verification/034-wip-frontend-ci-failure.md.
+The helper and expanded metadata repairs subsequently passed coordinator typecheck, lint, 174 unit tests, nine browser E2E tests, and build.
+Current visual popup limits and exact command results are in docs/verification/035-coordinator-expanded-metadata-checks.md.
+Digest streaming and compiled ABI gates passed builder execution, but an ordinary model-dependent profile test still needs explicit opt-in isolation.
+The reproduced empty-root failure and current verification boundary are in docs/verification/036-digest-streaming-handoff.md.
+The profile test is now opt-in, and coordinator checks pass the actual pinned tokenizer, 56 ordinary tests, explicit missing-cache refusal, real whole-text-spec verification, format, and clippy.
+Exact execution and fresh digest-review boundaries are in docs/verification/037-coordinator-digest-cache-gates.md.
+The frontend owner is now implementing media URL vetting, cached poster use, and timestamped player seek with real selected-fixture browser decoding.
+That browser lane does not establish native protocol or rendered desktop acceptance.
 
 ## Backend handoff
 

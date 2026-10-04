@@ -52,7 +52,7 @@ fn audio_meta(size: i64) -> RecordMeta {
     }
 }
 
-fn audio_secret(path: &str, duration: f64, size: i64) -> RecordSecret {
+fn audio_secret(path: &str, duration: f64, _size: i64) -> RecordSecret {
     RecordSecret {
         path: path.to_string(),
         name: FIXTURE.into(),
@@ -318,7 +318,7 @@ fn served_ranges_match_the_original_bytes_exactly() {
     let n = original.len();
     for (hdr, start, end) in [
         ("bytes=0-63", 0usize, 64usize),
-        ("bytes=4000-", 4000, 4096),
+        ("bytes=4000-", 4000, n),
         ("bytes=-16", n - 16, n),
         ("bytes=0-", 0, n),
     ] {
@@ -370,23 +370,15 @@ fn served_ranges_match_the_original_bytes_exactly() {
     // for that reason alone.
     let hostile = hefty_search::media::serve_media(
         &state.store,
-        &req("GET", &url, None).map(|mut r| {
-            r.headers_mut().insert("origin", "https://evil.example".parse().unwrap());
-            r
-        }),
+        &req_from_origin("GET", &url, "https://evil.example"),
     );
-    assert_eq!(hostile.status().as_u16(), 403);
+    assert_eq!(hostile.status().as_u16(), 403, "an unapproved origin must be refused");
     assert_eq!(
-        hefty_search::media::serve_media(
-            &state.store,
-            &req("GET", &url, None).map(|mut r| {
-                r.headers_mut().insert("origin", "tauri://localhost".parse().unwrap());
-                r
-            })
-        )
-        .status()
-        .as_u16(),
-        200
+        hefty_search::media::serve_media(&state.store, &req_from_origin("GET", &url, "tauri://localhost"))
+            .status()
+            .as_u16(),
+        200,
+        "this app's own webview origin must still serve"
     );
     assert_eq!(std::fs::read(&source).unwrap(), original, "serving must not modify the source");
 }
@@ -422,7 +414,17 @@ fn a_record_pointing_at_a_directory_is_still_refused() {
         404,
         "a directory must never be served as media"
     );
-    assert!(r.body().is_empty(), "a refusal must carry no bytes");
+    // The refusal body is the fixed short message, never any part of the source.
+    let body = r.body();
+    assert!(body.len() < 512, "a refusal body must stay bounded");
+    assert!(
+        !body.starts_with(&original[..64]) && !body.windows(2).any(|w| w == b"RI"),
+        "a refusal must not carry source bytes"
+    );
+    assert!(
+        !String::from_utf8_lossy(body).contains(FIXTURE),
+        "a refusal must not name the file"
+    );
 }
 
 // ---- small helpers -------------------------------------------------------
@@ -434,6 +436,16 @@ fn req(method: &str, url: &str, range: Option<&str>) -> tauri::http::Request<Vec
         b = b.header("Range", r);
     }
     b.body(Vec::new()).expect("a valid request must build")
+}
+
+/// The same request with an `Origin`, as a webview may send.
+fn req_from_origin(method: &str, url: &str, origin: &str) -> tauri::http::Request<Vec<u8>> {
+    tauri::http::Request::builder()
+        .method(method)
+        .uri(url)
+        .header("Origin", origin)
+        .body(Vec::new())
+        .expect("a valid request must build")
 }
 
 /// The one header a `MediaHttpError` carries.

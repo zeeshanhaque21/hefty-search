@@ -33,23 +33,84 @@ use crate::error::{ErrorCode, InferenceError};
 ///
 /// Note the field order differs from the more commonly seen `state/count/buffer` arrangement that
 /// OpenSSL documents; guessing it produces a context that accepts calls and returns garbage. The
-/// compile-time size assertion below catches the size, and the known-answer tests in `hash` catch
-/// anything the size happens to agree with.
+/// compile-time assertions below pin the size, alignment and every field offset, so a layout change
+/// breaks the build; the known-answer tests in `hash` then confirm the ABI still computes real
+/// digests.
 #[repr(C)]
-struct CcSha256Ctx {
+pub(crate) struct CcSha256Ctx {
     count: [u32; 2],
     hash: [u32; 8],
     wbuf: [u32; 16],
 }
 
-// The layout above must match CommonCrypto exactly. A mismatch would corrupt the digest, so assert
-// the size at compile time rather than trusting the struct by eye.
-const _: () = assert!(std::mem::size_of::<CcSha256Ctx>() == 104);
-const _: () = assert!(std::mem::align_of::<CcSha256Ctx>() == 4);
-
 /// `CC_LONG`, the type CommonCrypto uses for the update length. Declared as `u32` to match: passing
 /// a wider value through a narrower parameter is undefined behaviour.
-type CcLong = u32;
+pub(crate) type CcLong = u32;
+
+/// Layout facts read off the installed platform header, pinned as compile-time constants.
+///
+/// These are the values confirmed with a C11 `_Static_assert` against the real
+/// `CommonCrypto/CommonDigest.h` on this SDK, repeated here so the Rust declaration cannot drift
+/// from the header without failing the build rather than a test run:
+///
+/// | fact | value |
+/// |---|---|
+/// | `sizeof(CC_SHA256_CTX)` | 104 |
+/// | `alignof(CC_SHA256_CTX)` | 4 |
+/// | `offsetof(count)` | 0 |
+/// | `offsetof(hash)` | 8 |
+/// | `offsetof(wbuf)` | 40 |
+/// | `sizeof(CC_LONG)` | 4 |
+///
+/// Size and alignment alone are not enough to pin a struct: a different field order can produce the
+/// same total size, which is exactly the failure mode that produced a stable *wrong* digest before.
+/// The offsets are what actually distinguish `count/hash/wbuf` from a `state/count/buffer` layout.
+const _: () = assert!(std::mem::size_of::<CcSha256Ctx>() == 104);
+const _: () = assert!(std::mem::align_of::<CcSha256Ctx>() == 4);
+const _: () = assert!(std::mem::offset_of!(CcSha256Ctx, count) == 0);
+const _: () = assert!(std::mem::offset_of!(CcSha256Ctx, hash) == 8);
+const _: () = assert!(std::mem::offset_of!(CcSha256Ctx, wbuf) == 40);
+const _: () = assert!(std::mem::size_of::<CcLong>() == 4);
+
+/// Re-checks the layout facts above as runnable assertions.
+///
+/// The compile-time constants are the real gate: a mismatch stops the build. This exists so an
+/// ordinary test run also reports the layout explicitly, naming which fact broke, instead of leaving
+/// the evidence in a build log nobody reads. It deliberately reports rather than asserts silently,
+/// and it makes no claim about FFI safety, only about the declared struct shape.
+///
+/// `#[cfg(test)]` because the compile-time constants above are the actual gate and must stay in
+/// release builds; this is the runnable echo of them.
+#[cfg(test)]
+pub(crate) fn assert_declared_layout() {
+    use std::mem::{align_of, offset_of, size_of};
+    assert_eq!(
+        size_of::<CcSha256Ctx>(),
+        104,
+        "sizeof(CC_SHA256_CTX) must be 104"
+    );
+    assert_eq!(
+        align_of::<CcSha256Ctx>(),
+        4,
+        "alignof(CC_SHA256_CTX) must be 4"
+    );
+    assert_eq!(
+        offset_of!(CcSha256Ctx, count),
+        0,
+        "offsetof(CC_SHA256_CTX.count) must be 0"
+    );
+    assert_eq!(
+        offset_of!(CcSha256Ctx, hash),
+        8,
+        "offsetof(CC_SHA256_CTX.hash) must be 8"
+    );
+    assert_eq!(
+        offset_of!(CcSha256Ctx, wbuf),
+        40,
+        "offsetof(CC_SHA256_CTX.wbuf) must be 40"
+    );
+    assert_eq!(size_of::<CcLong>(), 4, "sizeof(CC_LONG) must be 4");
+}
 
 extern "C" {
     fn CC_SHA256_Init(ctx: *mut CcSha256Ctx) -> i32;

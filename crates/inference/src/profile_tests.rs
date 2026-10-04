@@ -47,10 +47,22 @@ fn cache_root() -> PathBuf {
 
 /// Smallest meaningful stage check, run before the expensive one.
 ///
-/// Validates the production `Manifest::verify_spec_files` seam against one small pinned file, using
-/// the same code path `load` uses for the whole cache. If this fails, the expensive sample would be
-/// measuring the wrong thing, so it runs first and separately.
+/// Validates the production `Manifest::verify_spec_files` seam, using the same code path `load` uses
+/// for the whole cache. If this fails, the expensive sample would be measuring the wrong thing, so it
+/// runs first and separately.
+///
+/// **Scope correction.** This verifies the *entire* text spec, not just the 711,649-byte tokenizer.
+/// `verify_spec_files` walks every pinned file of the spec, which for `text` includes the 416 MiB
+/// `model.onnx`, so it needs a real downloaded cache. The name and an earlier draft of this comment
+/// both implied a single small file; that was wrong, and it is why this test could not pass on a
+/// fresh checkout. The tokenizer digest is asserted separately below, after the spec verifies.
+///
+/// `#[ignore]`d for that reason: a test that cannot pass without a multi-hundred-megabyte cache does
+/// not belong in the ordinary gate, and an early `return` would report a pass while proving nothing.
+/// Opting in against a missing cache still **fails** with `ModelsMissing` rather than skipping, so a
+/// run that reports success always means real bytes were verified.
 #[test]
+#[ignore = "requires selected verified public model cache; opt in explicitly"]
 fn profile_one_pinned_tokenizer_through_the_production_verify_seam() {
     let root = cache_root();
     let manifest = crate::Manifest::bundled().expect("bundled manifest");
@@ -72,8 +84,14 @@ fn profile_one_pinned_tokenizer_through_the_production_verify_seam() {
         "pinned digest in the manifest changed"
     );
     assert!(file.bytes > 0, "the pinned tokenizer declares no size");
+    // Report both numbers, because "text spec" and "tokenizer" are different scopes and conflating
+    // them is what made this test look smaller than it is.
+    let spec_bytes: u64 = manifest.text.files.iter().map(|f| f.bytes).sum();
     println!(
-        "[probe] production verify_spec_files(text spec) ok in {:.3}ms; pinned tokenizer {} bytes",
+        "[probe] production verify_spec_files verified the WHOLE text spec ({} files, {} bytes) \
+         in {:.3}ms; pinned arctic tokenizer is {} of those bytes",
+        manifest.text.files.len(),
+        spec_bytes,
         took.as_secs_f64() * 1000.0,
         file.bytes
     );

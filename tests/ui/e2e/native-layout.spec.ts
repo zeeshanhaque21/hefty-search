@@ -62,6 +62,25 @@ async function assertHitTestable(control: Locator, label: string) {
   expect(hit, `${label} receives the click at its own centre`).toBe(true);
 }
 
+/**
+ * `toBeVisible()` is not enough for a floating overlay: an element painted
+ * behind another still counts as visible to Playwright. This asks what is
+ * actually on top at the target's own centre, which is how the metadata overlay
+ * was caught rendering underneath the results sheet while its assertions passed.
+ */
+async function assertOnTopAtCentre(control: Locator, label: string) {
+  const box = await control.boundingBox();
+  expect(box, `${label} has a box`).not.toBeNull();
+  const onTop = await control.evaluate(
+    (node, [x, y]) => {
+      const el = node.ownerDocument.elementFromPoint(Math.round(x), Math.round(y));
+      return el !== null && node.contains(el);
+    },
+    [box!.x + box!.width / 2, box!.y + box!.height / 2] as const,
+  );
+  expect(onTop, `${label} is painted on top at its own centre`).toBe(true);
+}
+
 test('panel remains usable at the configured native viewport', async ({ page }) => {
   await page.setViewportSize(VIEWPORT);
   await page.goto('/');
@@ -167,9 +186,16 @@ test('expanded filter metadata keeps the native-size results usable', async ({ p
     'scroll port height is unchanged by the metadata',
   ).toBe(Math.round(closedPortHeight));
 
-  // And the overlay itself never runs off the window.
+  // And the overlay itself never runs off the window, and is really on top.
   await disclosure.click();
   await expect(page.getByText(/⌥Space preview/)).toBeVisible();
+  // `toBeVisible()` is not enough for a float: an element painted behind another
+  // still counts as visible to Playwright, which is exactly how the overlay
+  // shipped underneath the results sheet with every assertion still green.
+  await assertOnTopAtCentre(page.locator('.filter-detail-body'), 'expanded metadata');
+  for (const line of [/^\d+ matches/, /Indexing .+ · models/, /⌥Space preview/]) {
+    await assertOnTopAtCentre(page.getByText(line), `metadata line ${String(line)}`);
+  }
   const overlay = await boxOf(page, '.filter-detail-body');
   expect(overlay.top, 'overlay starts below the filter row').toBeGreaterThan(0);
   expect(overlay.bottom, 'overlay stays inside the window').toBeLessThanOrEqual(VIEWPORT.height);

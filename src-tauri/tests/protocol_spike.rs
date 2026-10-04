@@ -213,6 +213,54 @@ fn header(resp: &tauri::http::Response<Vec<u8>>, name: &str) -> Option<String> {
     resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
+/// Production-registration probe.
+///
+/// A real `MockRuntime` app is not available here: it needs tauri's `test`
+/// feature, and `src-tauri/Cargo.toml` is not in this lane's owned paths. So this
+/// probe is deliberately weak and says so: it reads the compiled-in source of
+/// `lib.rs` and asserts the registration exists, names the same scheme constant
+/// the tests exercise, and calls the same `serve_media` the tests exercised. It
+/// proves the wiring is present, not that an OS webview resolves the scheme.
+///
+/// What IS proven by compilation elsewhere: `register_asynchronous_uri_scheme_protocol`
+/// accepts this exact closure shape against tauri 2.12.1.
+#[test]
+fn production_registers_the_same_scheme_and_the_same_helper() {
+    let lib = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"),
+    )
+    .expect("lib.rs must be readable");
+    assert!(
+        lib.contains("register_asynchronous_uri_scheme_protocol(media::MEDIA_SCHEME"),
+        "the production builder must register the media scheme on the same constant the tests use"
+    );
+    assert!(
+        lib.contains("media::serve_media(&store, &request)"),
+        "production must call the exact helper the tests exercised, not a copy"
+    );
+    // No port, no listener, no daemon: byte serving stays in-process.
+    for forbidden in ["TcpListener", "std::net::", "bind("] {
+        assert!(
+            !lib.contains(forbidden),
+            "the media path must not open a socket, found {forbidden}"
+        );
+    }
+    let conf = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"))
+        .expect("tauri.conf.json must be readable");
+    assert!(conf.contains("media-src"), "the CSP must name media-src explicitly");
+    assert!(
+        conf.contains("hefty-media:") && conf.contains("hefty-media.localhost"),
+        "media-src must allow the custom scheme and the Windows mapped origin"
+    );
+    for forbidden in ["media-src 'self' *", "media-src *", "file:", "unsafe-eval"] {
+        assert!(
+            !conf.contains(forbidden),
+            "media-src must not widen to {forbidden}"
+        );
+    }
+    log("production_registration_probe=source-level only (MockRuntime unavailable)");
+}
+
 /// The spike proper: one topology, side A beside side B, plus every control.
 #[test]
 fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
@@ -403,4 +451,30 @@ fn spike_noncanonical_root_serves_identically_to_canonical_root() {
         (outcomes[1].1, outcomes[1].2, outcomes[1].3.clone()),
         "a non-canonical root must yield the SAME allow outcome: canonicalization is not the bug"
     );
+}
+
+/// The URL producer must emit the form the running platform actually resolves,
+/// and the consumer must accept it. On this machine that is the custom-scheme
+/// `hefty-media://localhost/...`; on Windows the same producer must emit the
+/// mapped `http://hefty-media.localhost/...` instead.
+#[test]
+fn the_produced_url_is_the_form_this_platform_resolves() {
+    let id = "r0123456789abcdef#3";
+    let url = hefty_search::media::media_url(id);
+    let expected_prefix = if cfg!(windows) {
+        "http://hefty-media.localhost/"
+    } else {
+        "hefty-media://localhost/"
+    };
+    assert!(
+        url.starts_with(expected_prefix),
+        "on this target the producer must emit {expected_prefix}, got {url}"
+    );
+    assert!(url.contains("%23"), "the occurrence separator must stay encoded");
+    assert_eq!(
+        hefty_search::media::decode_media_id_from_url(&url).as_deref(),
+        Some(id),
+        "the emitted URL must decode back to the exact id"
+    );
+    log(&format!("platform_url_prefix={expected_prefix} round_trip=ok"));
 }

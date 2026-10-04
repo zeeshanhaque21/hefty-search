@@ -44,6 +44,13 @@
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.42), 0 2px 10px rgba(0, 0, 0, 0.28);
   --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.32);
   --blur: saturate(180%) blur(28px);
+
+  /*
+   * Opaque backing for a floating overlay that carries small text. The glass
+   * tokens are deliberately translucent so the desktop shows through; that is
+   * wrong for 11px status text sitting over a thumbnail, where it read as mud.
+   */
+  --overlay-bg: #1b2029;
 }
 
 /*
@@ -84,6 +91,8 @@ html[data-theme='light'] {
    * the light theme barely saturates and relies on blur for the frosted read.
    */
   --blur: saturate(105%) blur(26px);
+
+  --overlay-bg: #eef4fb;
 }
 
 html[data-motion='reduced'] * {
@@ -1765,9 +1774,20 @@ button {
    * and nothing inside the filter row scrolls out of reach. The row has to drop
    * `overflow: hidden`, or the glass clipping rule would cut the overlay off.
    */
+  /*
+   * `z-index` is load bearing here, not decoration. `.glass` sets
+   * `backdrop-filter`, which creates a stacking context, so the overlay's own
+   * z-index 25 is trapped inside this row's context. The row itself painted
+   * before the results sheet and the overlay went underneath it: Playwright's
+   * `toBeVisible()` still passed, because an element behind another is
+   * "visible" to it, and only reading the screenshot showed the count, the
+   * status and the shortcut hints were not there at all. Promoting the row
+   * above the sheet puts the overlay back on top.
+   */
   .filter-sheet {
     position: relative;
     overflow: visible;
+    z-index: 26;
   }
 
   .filter-detail-body {
@@ -1780,9 +1800,7 @@ button {
     padding: 8px 16px 10px;
     border-radius: var(--radius-panel);
     border: 1px solid var(--edge);
-    background: var(--glass-strong);
-    backdrop-filter: var(--blur);
-    -webkit-backdrop-filter: var(--blur);
+    background: var(--overlay-bg);
     box-shadow: var(--shadow);
     /* Its own ceiling, so an unusually long status cannot run off the window. */
     max-height: 30vh;
