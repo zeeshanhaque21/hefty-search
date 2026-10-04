@@ -9,7 +9,10 @@ The approved plan, architecture RFC, contracts, and acceptance criteria are vers
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
 Coordinator media helper, browser playback, and production-wrapper transport gates pass; fresh Muse reviews remain rate-limited without verdicts.
 Coordinator bounded dispatch, corpus publication/idle refresh, cheap readiness, and 29 native wrapper gates now pass.
-Unsigned native bundle generation failed in the ONNX Runtime linker path; a disjoint bounded packaging diagnosis is active.
+The native link failure is repaired with build-local runtime selection, and an unsigned ARM64 artifact passes structural checks.
+Final helper validation, corrected publication-path regression proof, current-source rebuild, and settled browser evidence remain active.
+Fresh required Muse digest/readiness review of f61caf9 again returned a rate-limit error with no verdict or reset time; see docs/reviews/005-digest-readiness-review.md.
+Exact f61caf9 frontend CI now passes, superseding the failed earlier 0376dc9 snapshot; this is not a native build or independent acceptance verdict.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -39,7 +42,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Media metadata transport | Unknown-handler gap reproduced and repaired; coordinator nineteen transport + nine media cases pass | Coordinator / blocked Muse |
 | Corpus publication freshness | Coordinator background publication, real state wrapper, and fully idle UI gates pass; no watchers or overlapping-build ordering proof | Coordinator / blocked Muse |
 | Readiness polling | Coordinator 59 ordinary tests and seven explicit ignores pass; truthful status no longer verifies cache; load integrity retained | Coordinator / blocked Muse |
-| Native packaging | Actual unsigned debug bundle fails ONNX Runtime linkage; bounded manifest/runtime diagnosis active | Space Bunny packaging |
+| Native packaging | Real unsigned ARM64 artifact passes 21 coordinator structure checks; portable helper validation/final current-source build pending | Space Bunny packaging |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -102,6 +105,11 @@ Cheap readiness now passes coordinator representative, actual-cache prerequisite
 The corrected named-target counts and discarded measurement limits are in docs/verification/047-coordinator-cheap-readiness.md.
 The final bounded dispatcher, updated backend targets, and 29 native wrapper reruns pass as recorded in docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md.
 Actual unsigned debug app generation then failed; the non-inherited native link result and packaging assignment are in docs/verification/049-native-bundle-link-failure.md.
+The package owner reports a local debug app build after selecting the existing ORT cache, but its committed absolute macOS cache override is unportable and is being replaced by explicit build-local configuration.
+Publication snapshot ordering and settled browser evidence are additional disjoint follow-ups, not inherited passes.
+Current exact-commit CI and reviewer-capacity evidence are in docs/verification/050-exact-commit-ci-and-review-capacity.md.
+The absolute build override is removed; real artifact structure and 24 checker regressions pass as recorded in docs/verification/051-native-artifact-structure-and-portable-build.md.
+The ordering owner's test copied its gated algorithm instead of exercising the actual publisher; corrected production-seam proof is required in docs/verification/052-publication-regression-proof-gap.md.
 
 ## Backend handoff
 
@@ -152,6 +160,18 @@ The next frontend-owned integration slice is reproducing the flat-versus-nested 
 Its test harness is isolated under .local/frontend-ipc/ and does not count as a launched native desktop app.
 The first transport handoff reproduced and fixed the search/image-search envelopes through actual production wrappers, but partial settings updates still fail on the backend.
 The probe is being promoted to a tracked clean-checkout recipe, with the execution boundary recorded in docs/verification/011-native-ipc-handoff.md.
+
+## Remaining full-app scope
+
+Passing media/freshness slices do not complete the requested application.
+Automatic selected-library watchers, screenshot search, people search, persistent Backpack, additional supported formats, remaining native actions, and bundled external media tools remain unfinished.
+The new corpus generation observes successful publications but does not detect disk edits automatically.
+The next watcher slice must use explicitly selected project-local fixtures, exercise real disk mutations through publication/search, and preserve selected-root revocation, symlink guards, and bounded scheduling.
+Browser fixture state is not an acceptance substitute for those native features.
+
+Native webview media delivery, OS rendering/vibrancy, isolated keychain round trip, network-denied inference, and signed distribution remain unverified.
+Windows runtime is deferred by the user while default build portability remains required.
+Required independent Muse reviews remain blocked; none of these open gates is waived by coordinator reruns or unsigned artifact structure.
 
 ## Prepared test data
 

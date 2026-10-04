@@ -34,11 +34,13 @@ The generated fixture manifest's single fourteen-second duration does not descri
 Production protocol admission is now acquired before spawn, with coordinator burst/capacity checks passing.
 Backend corpusRevision publication, fully idle scope-safe refresh, cheap readiness, and the updated native wrapper targets pass their [joined coordinator gates](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md).
 Publication revisions are not filesystem watchers or persisted clocks.
-The actual unsigned debug bundle attempt [failed in ONNX Runtime linkage](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/049-native-bundle-link-failure.md); a bounded packaging repair is active, not a native build pass.
+The original ONNX Runtime link failure is repaired with an explicitly selected existing cache input; a real unsigned ARM64 app passes [21 coordinator structural checks and 24 checker regressions](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/051-native-artifact-structure-and-portable-build.md).
+The developer-local global override is removed, while helper validation and the final exact-source build remain pending.
+Publication ordering also needs [corrected production-path regression proof](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/052-publication-regression-proof-gap.md), not the test-local copied algorithm.
 
-Exact WIP 0376dc9 [failed the newly added freshness regression](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/043-in-progress-revision-ci.md) during implementation.
-The earlier 209-unit/twelve-browser-case pass predates that test and does not establish a current exact-commit CI pass.
-Later WIP checkpoints must be judged by their own workflow result.
+Exact f61caf9 [frontend CI passes](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37217853124), superseding the historical 0376dc9 regression failure.
+That workflow does not validate native packaging, ongoing publication-ordering work, or independent acceptance.
+Later checkpoints must be judged by their own workflow result.
 
 ## Independent review and history
 
@@ -46,6 +48,7 @@ All nine original UI correctness findings have [fresh Muse acceptance](https://g
 The original [inference core review](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/reviews/003-inference-review.md) passed real embeddings and model integrity before the new macOS digest FFI candidate.
 Neither verdict covers subsequent changes automatically.
 Fresh backend, downloader, media, final-panel, and digest-FFI reviews returned rate-limit errors without verdicts or reset times.
+The [latest required Muse digest/readiness request](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/reviews/005-digest-readiness-review.md) also returned only a rate-limit error.
 Coordinator checks are not substituted for those required reviews.
 Earlier failures and passes remain in [verification history](https://github.com/zeeshanhaque21/hefty-search/tree/feat/desktop-search/docs/verification).
 
