@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Marker present only in the ORIGINAL file body.
-const OLD_MARKER: &str = "zephyrq";
+const OLD_MARKER: &str = "zephyrq1";
 /// Marker written into the file only by the on-disk edit.
 ///
 /// Both markers are deliberately unlike one another. An earlier pair of real
@@ -72,11 +72,8 @@ impl Fixture {
                 .unwrap();
 
         // Real selection: the same command the picker button calls.
-        let selection = add_folders_impl(
-            &state,
-            vec![library.to_string_lossy().into_owned()],
-        )
-        .unwrap();
+        let selection =
+            add_folders_impl(&state, vec![library.to_string_lossy().into_owned()]).unwrap();
         // Real indexing, through the real scanner.
         index_folder_sync(&state, &library).unwrap();
         assert!(
@@ -130,9 +127,7 @@ impl Fixture {
             last = self.diagnostics();
             std::thread::sleep(POLL);
         }
-        panic!(
-            "timed out after {DEADLINE:?} waiting for {what}.\nlast observation:\n{last}"
-        );
+        panic!("timed out after {DEADLINE:?} waiting for {what}.\nlast observation:\n{last}");
     }
 
     /// Everything observable at the moment of a failure.
@@ -172,11 +167,19 @@ fn an_edit_on_disk_is_published_without_any_manual_refresh() {
     let before = f.revision();
 
     // The user edits the file. The test performs NO other action.
-    fs::write(
-        f.library.join("manifest.txt"),
-        format!("Shipment note\n{NEW_MARKER}\nQuantity: 12\n"),
-    )
-    .unwrap();
+    //
+    // The replacement is the SAME LENGTH as the original body and lands within a
+    // second of the initial index. That combination is the one a seconds-granular
+    // modification-time fast path silently skips, so the fixture asserts it
+    // rather than assuming it.
+    let original = fs::read_to_string(f.library.join("manifest.txt")).unwrap();
+    let edited = format!("Shipment note\n{NEW_MARKER}\nQuantity: 12\n");
+    assert_eq!(
+        original.len(),
+        edited.len(),
+        "the edit must be the same byte length as the original body"
+    );
+    fs::write(f.library.join("manifest.txt"), &edited).unwrap();
 
     f.wait_for("the edited body to be published", |f| {
         f.hits(NEW_MARKER) == 1 && f.hits(OLD_MARKER) == 0
@@ -192,11 +195,7 @@ fn an_edit_on_disk_is_published_without_any_manual_refresh() {
 #[test]
 fn a_file_created_on_disk_after_selection_is_indexed() {
     let f = Fixture::new(7);
-    fs::write(
-        f.library.join("late-arrival.txt"),
-        "vesparianx".to_string(),
-    )
-    .unwrap();
+    fs::write(f.library.join("late-arrival.txt"), "vesparianx").unwrap();
     f.wait_for("the new file to be indexed", |f| f.hits("vesparianx") == 1);
 }
 
@@ -206,7 +205,9 @@ fn a_file_deleted_on_disk_leaves_the_corpus() {
     let f = Fixture::new(9);
     assert_eq!(f.hits(OLD_MARKER), 1, "fixture precondition");
     fs::remove_file(f.library.join("manifest.txt")).unwrap();
-    f.wait_for("the deleted record to leave the corpus", |f| f.hits(OLD_MARKER) == 0);
+    f.wait_for("the deleted record to leave the corpus", |f| {
+        f.hits(OLD_MARKER) == 0
+    });
 }
 
 /// A rename is observed: the old name stops matching and the new one starts.
@@ -241,11 +242,7 @@ fn an_unselected_folder_is_never_watched_or_read() {
     );
 
     // Change the unselected folder. Nothing must happen, ever.
-    fs::write(
-        f.private.join("private-note.txt"),
-        "quizzletp revised",
-    )
-    .unwrap();
+    fs::write(f.private.join("private-note.txt"), "quizzletp revised").unwrap();
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(
         f.hits("quizzletp"),
@@ -276,11 +273,7 @@ fn removing_a_folder_revokes_its_watch_immediately() {
     );
 
     // The user re-creates a file in the folder they just removed.
-    fs::write(
-        f.library.join("after-revocation.txt"),
-        "zodiacvane".to_string(),
-    )
-    .unwrap();
+    fs::write(f.library.join("after-revocation.txt"), "zodiacvane").unwrap();
     std::thread::sleep(Duration::from_millis(600));
 
     assert_eq!(
@@ -306,12 +299,10 @@ fn an_alias_of_a_selected_root_keeps_a_single_watch() {
         "the same canonical root must stay a single watch"
     );
     // And it still works: a single watch is still live.
-    fs::write(
-        f.library.join("alias-check.txt"),
-        "tundrakine".to_string(),
-    )
-    .unwrap();
-    f.wait_for("the aliased root to still be watched", |f| f.hits("tundrakine") == 1);
+    fs::write(f.library.join("alias-check.txt"), "tundrakine").unwrap();
+    f.wait_for("the aliased root to still be watched", |f| {
+        f.hits("tundrakine") == 1
+    });
 }
 
 /// Two independent selected roots each notice their own changes, and a change in
@@ -323,8 +314,8 @@ fn two_selected_roots_are_watched_independently() {
     let second = dir.path().join("second");
     fs::create_dir_all(&first).unwrap();
     fs::create_dir_all(&second).unwrap();
-    fs::write(first.join("a.txt"), "alphakite".to_string()).unwrap();
-    fs::write(second.join("b.txt"), "betakinth".to_string()).unwrap();
+    fs::write(first.join("a.txt"), "alphakite").unwrap();
+    fs::write(second.join("b.txt"), "betakinth").unwrap();
 
     let state =
         AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 19).unwrap();
@@ -341,7 +332,11 @@ fn two_selected_roots_are_watched_independently() {
 
     let watcher = WatchController::new(state.scan_context());
     watcher.sync_to_selected_roots();
-    assert_eq!(watcher.watched_count(), 2, "both selected roots are watched");
+    assert_eq!(
+        watcher.watched_count(),
+        2,
+        "both selected roots are watched"
+    );
 
     let hits = |marker: &str| {
         search_impl(
@@ -359,13 +354,17 @@ fn two_selected_roots_are_watched_independently() {
     assert_eq!(hits("betakinth"), 1, "second root precondition");
 
     // Change only the FIRST root.
-    fs::write(first.join("a.txt"), "gammakite".to_string()).unwrap();
+    fs::write(first.join("a.txt"), "gammakite").unwrap();
     let start = Instant::now();
     while start.elapsed() < DEADLINE && hits("gammakite") != 1 {
         std::thread::sleep(POLL);
     }
     assert_eq!(hits("gammakite"), 1, "the edited root must be picked up");
-    assert_eq!(hits("betakinth"), 1, "the untouched root must remain intact");
+    assert_eq!(
+        hits("betakinth"),
+        1,
+        "the untouched root must remain intact"
+    );
 }
 
 /// An app-private directory is refused outright, so selecting an ANCESTOR of the
@@ -373,7 +372,9 @@ fn two_selected_roots_are_watched_independently() {
 #[test]
 fn an_app_private_directory_is_never_watched() {
     for name in ["index", "scratch", "models"] {
-        let p = Path::new("/some/selected/root").join(name).join("db.sqlite");
+        let p = Path::new("/some/selected/root")
+            .join(name)
+            .join("db.sqlite");
         assert!(
             hefty_search::watcher::is_private(&p),
             "{name} must be recognised as app-private even when nested under a \
@@ -393,7 +394,7 @@ fn a_watch_is_refused_for_a_folder_that_was_never_selected() {
     let dir = tempfile::tempdir().unwrap();
     let elsewhere = dir.path().join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
-    fs::write(elsewhere.join("secret.txt"), "not authorized".to_string()).unwrap();
+    fs::write(elsewhere.join("secret.txt"), "not authorized").unwrap();
 
     let state =
         AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 23).unwrap();

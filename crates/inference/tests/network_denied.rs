@@ -113,7 +113,9 @@ fn real_semantic_retrieval_succeeds_with_network_denied() {
         status.message
     );
 
-    engine.load().expect("load must succeed on the verified cache");
+    engine
+        .load()
+        .expect("load must succeed on the verified cache");
     let ready = engine.status();
     assert!(ready.ready, "engine must be ready after load");
     stage("load done: every pinned digest verified from full bytes, sessions created");

@@ -2,7 +2,8 @@
 
 - Use the assigned Treehouse lease; never edit the primary checkout or commit to main.
 - Keep plans, RFCs, acceptance criteria, and review reports in docs/.
-- Use Space Bunny for builders and Muse Spark 1.3 Free for independent reviewers.
+- Use Space Bunny for subagents, including separate fresh-context reviewers, per the user's latest model instruction.
+- Same-model review is independent-context review, not cross-model acceptance.
 - Use codebase-memory for indexed code discovery; use bounded config/literal inspection when the graph is insufficient.
 - Process large output with context-mode and front shell commands with rtk.
 - Do not copy proprietary source, models, keys, or application assets into the implementation.

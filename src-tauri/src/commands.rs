@@ -88,7 +88,6 @@ pub fn remove_folder_impl(state: &Backend, folder_id: String) -> Result<AppState
     state.app_state()
 }
 
-
 /// Hybrid search.
 #[tauri::command]
 pub fn search(state: S<'_>, query: SearchQuery) -> Result<SearchResponse> {

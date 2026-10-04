@@ -5,7 +5,8 @@ Get the real references first; never compare against an invented description.
 An inaccessible reference state is blocked, not passed.
 
 Break the work into the smallest independently testable pieces.
-Use Space Bunny builders and separate fresh-context Muse Spark 1.3 Free critics.
+Use Space Bunny builders and separate fresh-context Space Bunny critics, per the user's latest model instruction.
+This is independent-context review, not cross-model acceptance.
 Each critic inspects actual artifacts, runs the relevant checks, and compares available reference and implementation captures at matching dimensions with labels removed.
 It gives a pass/fail verdict and the single biggest remaining gap, then returns failures to the builder.
 Praise and mock-only success are not acceptance evidence.

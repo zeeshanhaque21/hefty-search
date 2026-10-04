@@ -156,8 +156,10 @@ def probe_tools(available: tuple[str, ...] = REQUIRED_PROBES):
     resolved = {name: f"/synthetic/probe/{name}" for name in available}
 
     def which(name: str):
-        if name in resolved:
-            return resolved[name]
+        # A required probe that was not offered is genuinely absent, not "ask the
+        # host". Anything else is none of this test's business.
+        if name in REQUIRED_PROBES:
+            return resolved.get(name)
         return real_which(name)
 
     with mock.patch.object(checker.shutil, "which", which):

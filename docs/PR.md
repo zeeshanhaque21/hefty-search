@@ -1,6 +1,6 @@
 # Local-first desktop search implementation
 
-Draft personal-use cross-platform implementation, not a completed or independently accepted app.
+Follow-up to the development baseline merged in [PR #9](https://github.com/zeeshanhaque21/hefty-search/pull/9), not a completed or independently accepted app.
 Plans, contracts, history, and runnable evidence remain versioned under docs/.
 
 ## Tracking
@@ -13,8 +13,8 @@ Plans, contracts, history, and runnable evidence remain versioned under docs/.
 - Native verification/independent review: #7
 - Reference/remaining parity: #8
 
-Builders use opencode/space-bunny-free; required independent critics use opencode/muse-spark-1.3-contributor-free.
-Rate-limited reviewers are not substituted.
+The user's latest instruction selects opencode/space-bunny-free for builders and separate fresh-context critics.
+This is independent-context review, not cross-model acceptance.
 
 ## Current executed evidence
 
@@ -42,6 +42,11 @@ Real MP4/WAV decoding with visibly synthetic metadata, not native playback or re
 
 ## Active work and current CI
 
+The baseline is merged at 896dc9d; this PR contains only the follow-up delta after main is incorporated.
+Coordinator real OS edit-to-search and eleven watcher cases pass.
+Coordinator runtime network-denied cached inference passes one real semantic test with a successful live-control denial.
+Those narrow results and remaining watcher/privacy/native limits are recorded in docs/verification/058-merged-baseline-and-continuation.md.
+
 Production protocol admission is now acquired before spawn, with coordinator burst/capacity checks passing.
 Backend corpusRevision publication, fully idle scope-safe refresh, cheap readiness, and the updated native wrapper targets pass their [joined coordinator gates](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md).
 Publication revisions are not filesystem watchers or persisted clocks.
@@ -67,7 +72,7 @@ Earlier failures and passes remain in [verification history](https://github.com/
 ## Explicit limits
 
 The macOS console remains locked and installed reference activation is blocked.
-Native webview playback, OS glass, isolated OS-keychain round trip, offline network-denied inference, signed packaging, bundled media tools, automatic watchers, people search, persistent Backpack, additional formats, and other full-parity gates remain open.
+Native webview playback, OS glass, isolated OS-keychain round trip, whole-app offline behavior, signed packaging, bundled media tools, watcher privacy/restart completion, people search, persistent Backpack, additional formats, and other full-parity gates remain open.
 Windows portability is required; Windows runtime validation is deferred by the user, not passed.
 The no-mistakes repo is not initialized, so no pipeline pass is claimed.
 The native error envelope currently uses kind/action rather than every planned code/retryable field; that contract gap remains recorded.

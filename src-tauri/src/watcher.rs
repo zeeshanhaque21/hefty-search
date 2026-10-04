@@ -152,7 +152,10 @@ impl WatchController {
             // The callback does no IO and takes no database lock: it only offers
             // the root to a bounded queue. A full queue means work is already
             // pending for this root, so dropping the duplicate is correct.
-            let _ = tx.try_send(Dirty { root: dirty_root.clone(), folder_id: dirty_id.clone() });
+            let _ = tx.try_send(Dirty {
+                root: dirty_root.clone(),
+                folder_id: dirty_id.clone(),
+            });
         })
         .map_err(|e| format!("Could not start a filesystem watch: {e}"))?;
 
@@ -179,7 +182,7 @@ impl WatchController {
     /// could alter the folder list.
     pub fn sync_to_selected_roots(&self) {
         let wanted: Vec<(String, PathBuf)> = match self.ctx.store.folders() {
-            Ok(folders) => folders.into_iter().map(|(id, path)| (id, path)).collect(),
+            Ok(folders) => folders,
             Err(_) => return,
         };
         let wanted_ids: HashSet<String> = wanted.iter().map(|(id, _)| id.clone()).collect();
@@ -188,7 +191,12 @@ impl WatchController {
         // moment where both are watched.
         let stale: Vec<String> = {
             let guard = self.inner.lock().expect("watcher lock");
-            guard.authorized.iter().filter(|id| !wanted_ids.contains(*id)).cloned().collect()
+            guard
+                .authorized
+                .iter()
+                .filter(|id| !wanted_ids.contains(*id))
+                .cloned()
+                .collect()
         };
         for id in stale {
             self.unwatch(&id);
@@ -207,11 +215,9 @@ impl WatchController {
             if let Err(e) = self.watch(&id, &root) {
                 // Surfaced, not silently swallowed: a failed watch must not look
                 // like a working one.
-                self.ctx
-                    .errors
-                    .lock()
-                    .expect("errors lock")
-                    .push(format!("Live folder updates are unavailable for this folder: {e}"));
+                self.ctx.errors.lock().expect("errors lock").push(format!(
+                    "Live folder updates are unavailable for this folder: {e}"
+                ));
             }
         }
     }
@@ -277,7 +283,9 @@ fn worker_loop(rx: Receiver<Dirty>, stop: Arc<AtomicBool>, ctx: crate::state::Sc
     while !stop.load(Ordering::SeqCst) {
         let wait = match (&pending, last_run) {
             (Some(_), _) => DEBOUNCE,
-            (None, Some(t)) => MIN_RESCAN_INTERVAL.saturating_sub(t.elapsed()).max(Duration::from_millis(10)),
+            (None, Some(t)) => MIN_RESCAN_INTERVAL
+                .saturating_sub(t.elapsed())
+                .max(Duration::from_millis(10)),
             (None, None) => Duration::from_millis(250),
         };
 
@@ -300,7 +308,9 @@ fn worker_loop(rx: Receiver<Dirty>, stop: Arc<AtomicBool>, ctx: crate::state::Sc
         if !ready {
             continue;
         }
-        let Some(dirty) = pending.take() else { continue };
+        let Some(dirty) = pending.take() else {
+            continue;
+        };
         last_run = Some(Instant::now());
 
         // Re-check authorisation against the AUTHORITATIVE store immediately

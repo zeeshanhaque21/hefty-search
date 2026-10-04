@@ -4,6 +4,12 @@ Date: 2026-10-04.
 
 ## Current execution
 
+The tested development baseline has merged into main through PR #9 at 896dc9d607cf2d431d5940ea93e9f85aa8f19687.
+PR #1 now carries follow-up implementation rather than blocking baseline delivery.
+Coordinator current-source watcher checks pass the representative real disk edit and eleven-test suite, and actual runtime network-denied cached inference passes one real test.
+The latest user instruction selects Space Bunny subagents, including fresh-context critics; historical Muse blocks are retained as history, not the current model requirement.
+See docs/verification/058-merged-baseline-and-continuation.md for exact evidence and remaining limits.
+
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
