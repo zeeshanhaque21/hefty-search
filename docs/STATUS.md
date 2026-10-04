@@ -6,7 +6,7 @@ Date: 2026-10-04.
 
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
-Space Bunny UI/backend repairs and independent Muse inference review are active with disjoint ownership.
+Space Bunny backend integration, inference download hardening, and narrowly owned frontend IPC validation are active with disjoint ownership.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
 All nine original UI correctness findings now have fresh independent acceptance.
 The final folder-scope repair passed coordinator-run development checks with 151 tests and independent Muse scope review.
@@ -22,14 +22,15 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
-| Tauri backend and encrypted index | Compile and 154 unit tests reported; integration compile fix and real smoke active | Fresh Space Bunny backend |
-| Portable local inference and verified model setup | Real model smoke and integrity checks reported; independent verification pending | Space Bunny inference / Muse critic |
-| Integration and native macOS validation | Pending first working slice | Coordinator |
+| Tauri backend and encrypted index | 154 unit, 13 integration and real OCR/visual retrieval reported; atomic settings patch active | Space Bunny backend |
+| Portable local inference and verified model setup | Independent core PASS; HTTPS host/redirect hardening active | Space Bunny inference |
+| Integration and native macOS validation | Native IPC envelope reproduction active; real app validation pending | Space Bunny IPC / Coordinator |
 | Audio/video and remaining feature parity | Pending core slice | Subsequent builders |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Windows runtime validation | Explicitly deferred by user | Later validation |
 
-No semantic search, native build, or visual parity test is reported as passed yet.
+Real semantic indexing/search has passed in builder execution, but independent backend acceptance and a launched native app remain open.
+No visual parity or Windows runtime pass is claimed.
 
 ## Backend handoff
 
@@ -40,6 +41,9 @@ The verification runner now uses the backend's actual HEFTY_INDEX_DIR and HEFTY_
 The evidence boundary and repair assignment are recorded in docs/verification/004-backend-handoff.md.
 The recovered second handoff reports a compiling backend and 154 passing unit tests, but integration tests did not compile due to four invalid byte literals.
 A fresh worker is proving the integration slice and adding OCR/semantic retrieval evidence; details are in docs/verification/008-backend-unit-handoff.md.
+The subsequent core handoff passed 154 unit tests, 13 integration tests including real Vision OCR, and one actual visual-model index/query test.
+Persistent logs, measured scope, and remaining limits are recorded in docs/verification/012-backend-real-indexing.md.
+The same worker is now repairing the partial-settings rejection proven by the native transport probe before fresh independent backend review.
 
 ## Inference handoff
 
@@ -47,6 +51,9 @@ The inference builder reports a compiling crate, real CPU inference, 33 unit/pre
 Its measured Rust/Python preprocessing agreement and integrity results await independent verification.
 The handoff and limits are recorded in docs/verification/006-inference-handoff.md.
 This is not yet a native semantic-search pass.
+Fresh Muse independently passed the inference core, including real NASA photo ranking, document query checks, verified model digests, 29 unit/preprocessing tests, seven real-model tests, and clippy.
+The executed evidence and remaining download-policy hardening are recorded in docs/verification/009-independent-inference.md.
+The first hardening attempt left failing tests and unverified edits; a fresh worker is finishing the bounded security gate as recorded in docs/verification/010-download-hardening-wip.md.
 
 ## Frontend gate and independent review
 
@@ -67,6 +74,10 @@ That green CI does not close F1, whose existing regression incorrectly permits a
 The narrow follow-up must refuse unresolved scopes without any search request and prevent earlier responses from repopulating results.
 That follow-up is now independently accepted in docs/reviews/004-ui-scope-refusal.md, with coordinator-run 151 tests and fresh Muse browser scope verification.
 The executed evidence is recorded in docs/verification/007-ui-scope-refusal.md.
+The next frontend-owned integration slice is reproducing the flat-versus-nested native request envelopes and partial-settings compatibility candidates through production deserialization.
+Its test harness is isolated under .local/frontend-ipc/ and does not count as a launched native desktop app.
+The first transport handoff reproduced and fixed the search/image-search envelopes through actual production wrappers, but partial settings updates still fail on the backend.
+The probe is being promoted to a tracked clean-checkout recipe, with the execution boundary recorded in docs/verification/011-native-ipc-handoff.md.
 
 ## Prepared test data
 

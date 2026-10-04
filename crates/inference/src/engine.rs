@@ -159,12 +159,7 @@ impl EngineInner {
                 session::i64_tensor("attention_mask", 1, mask.len(), mask)?,
             ));
         }
-        let raw = session::run_named_f32(
-            &mut loaded.vision,
-            &what,
-            inputs,
-            "pooler_output",
-        )?;
+        let raw = session::run_named_f32(&mut loaded.vision, &what, inputs, "pooler_output")?;
         let vector = check_dim(raw, manifest.visual.embedding_dim, "image embedding")?;
         download::normalize_checked(vector, "image embedding")
     }
@@ -191,7 +186,12 @@ impl EngineInner {
         let loaded = guard.as_mut().ok_or_else(not_loaded)?;
         let mut tokenizer = loaded.siglip_tokenizer.clone();
         // SigLIP's text tower is trained on lowercased captions.
-        let (ids, mask) = encode_with(&mut tokenizer, &text.to_lowercase(), max_len, "visual query")?;
+        let (ids, mask) = encode_with(
+            &mut tokenizer,
+            &text.to_lowercase(),
+            max_len,
+            "visual query",
+        )?;
         let mut inputs = vec![(
             "input_ids",
             session::i64_tensor("input_ids", 1, ids.len(), ids)?,
@@ -202,12 +202,7 @@ impl EngineInner {
                 session::i64_tensor("attention_mask", 1, mask.len(), mask)?,
             ));
         }
-        let raw = session::run_named_f32(
-            &mut loaded.siglip_text,
-            &what,
-            inputs,
-            "pooler_output",
-        )?;
+        let raw = session::run_named_f32(&mut loaded.siglip_text, &what, inputs, "pooler_output")?;
         let vector = check_dim(raw, manifest.visual.embedding_dim, "visual query embedding")?;
         download::normalize_checked(vector, "visual query embedding")
     }
@@ -358,5 +353,3 @@ fn available_threads() -> usize {
         .unwrap_or(2)
         .clamp(1, MAX_INTRA_THREADS)
 }
-
-

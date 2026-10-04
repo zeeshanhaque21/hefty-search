@@ -13,7 +13,7 @@ use hefty_search::model::{SearchQuery, Settings};
 use hefty_search::state::AppState;
 use hefty_search::store::{record_id, Store};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Text that exists only inside the invoice body, never in any filename.
 /// Searching for it therefore proves content extraction, not name matching.
@@ -749,4 +749,160 @@ fn the_index_reflects_deletion_and_removal_leaves_originals() {
         );
     }
     assert_eq!(state.index.read().unwrap().len(), 0);
+}
+
+/// Text that appears only inside the pixels of the OCR fixture image, never in
+/// its filename. The neutral name makes a filename match impossible, so a hit
+/// proves Vision actually read the image.
+const OCR_IMAGE_MARKER: &str = "SCREENSHOT-9157";
+
+/// Path to the checked-in OCR fixture, resolved from the crate directory so the
+/// test never depends on the shell's working directory.
+fn ocr_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".local")
+        .join("fixtures")
+        .join("library")
+        .join("scanned-invoice.png")
+}
+
+/// macOS only: the production Vision helper must really execute.
+///
+/// The fixture is copied into a sandbox first, and the copy's bytes are proved
+/// identical to the original, so OCR reads the same image the manifest ships and
+/// the checked-in original is never at risk. The helper path comes from the
+/// `build.rs`-produced `HEFTY_HELPER_PATH` compile-time environment, which is
+/// the same seam the application uses at runtime; nothing here is stubbed or
+/// substituted. If macOS cannot run it, the test fails loudly rather than
+/// skipping, because a silently-skipped OCR assertion proves nothing.
+#[test]
+#[cfg(target_os = "macos")]
+fn real_vision_ocr_indexes_a_neutral_named_image_and_matches_its_body_text() {
+    let helper = match std::env::var_os(hefty_search::extract::ocr::HELPER_ENV) {
+        Some(p) => PathBuf::from(p),
+        None => panic!(
+            "{} was not exported by build.rs, so real Vision OCR cannot run; \
+             a skipped OCR assertion would prove nothing",
+            hefty_search::extract::ocr::HELPER_ENV
+        ),
+    };
+    assert!(
+        helper.exists(),
+        "the build.rs-compiled native helper is missing at {}; OCR must execute, not be simulated",
+        helper.display()
+    );
+
+    let source = ocr_fixture();
+    assert!(
+        source.exists(),
+        "the OCR fixture is missing: {}",
+        source.display()
+    );
+    let original_bytes = fs::read(&source).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    let sandbox_image = library.join("scanned-invoice.png");
+    fs::copy(&source, &sandbox_image).unwrap();
+    // The copy must be byte-identical, or the OCR result would not describe the
+    // shipped fixture.
+    assert_eq!(
+        fs::read(&sandbox_image).unwrap(),
+        original_bytes,
+        "fixture copy must preserve original bytes"
+    );
+
+    let state = backend(dir.path());
+    let id = record_id(&library);
+    state.store.add_folder(&id, &library).unwrap();
+    let indexed = hefty_search::commands::index_folder_sync(&state, &library).unwrap();
+    assert_eq!(indexed, 1, "the single sandbox image should be indexed");
+
+    // Indexing must not mutate the image it read.
+    assert_eq!(
+        fs::read(&sandbox_image).unwrap(),
+        original_bytes,
+        "OCR must not modify the original image"
+    );
+    assert_eq!(
+        fs::read(&source).unwrap(),
+        original_bytes,
+        "the checked-in fixture must be untouched"
+    );
+
+    // Vision really read the pixels: the record is marked as coming from OCR.
+    let (records, quarantine) = state.store.load_all().unwrap();
+    assert!(
+        quarantine.is_empty(),
+        "a clean OCR pass must quarantine nothing: {quarantine:?}"
+    );
+    let record = records
+        .iter()
+        .find(|r| r.secret.name == "scanned-invoice.png")
+        .expect("the neutral-named image should have a record");
+    assert!(
+        record.secret.ocr,
+        "the record must be marked as OCR-derived text, not a native text layer"
+    );
+    assert!(
+        record.secret.text.contains(OCR_IMAGE_MARKER),
+        "the stored text must contain the pixels-only marker: {:?}",
+        record.secret.text
+    );
+
+    // The marker exists only in the pixels, so this hit can only come from OCR.
+    let response = hefty_search::commands::search_impl(
+        &state,
+        SearchQuery {
+            query: OCR_IMAGE_MARKER.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let hit = response
+        .results
+        .iter()
+        .find(|r| r.name == "scanned-invoice.png")
+        .unwrap_or_else(|| {
+            panic!(
+                "OCR marker {OCR_IMAGE_MARKER:?} did not match the image; got {:?}",
+                response.results.iter().map(|r| &r.name).collect::<Vec<_>>()
+            )
+        });
+    assert_ne!(
+        hit.match_type,
+        hefty_search::model::MatchType::Filename,
+        "the marker is absent from the filename, so a filename match would mean OCR did not run"
+    );
+    assert!(
+        hit.snippet
+            .to_lowercase()
+            .contains(&OCR_IMAGE_MARKER.to_lowercase()),
+        "the snippet must show the OCR text it matched: {:?}",
+        hit.snippet
+    );
+
+    // A second body-only value from the same image is also findable.
+    let by_amount = hefty_search::commands::search_impl(
+        &state,
+        SearchQuery {
+            query: "246.80".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        by_amount
+            .results
+            .iter()
+            .any(|r| r.name == "scanned-invoice.png"),
+        "a body-only amount read by OCR must be findable; got {:?}",
+        by_amount
+            .results
+            .iter()
+            .map(|r| &r.name)
+            .collect::<Vec<_>>()
+    );
 }

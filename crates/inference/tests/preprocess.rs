@@ -76,7 +76,10 @@ fn a_mid_gray_image_maps_to_near_zero() {
     let tensor = load_image_tensor(&path, &spec()).expect("load tensor");
     let max_abs = tensor.iter().fold(0f32, |acc, v| acc.max(v.abs()));
     // 128/255 rescaled is 0.502, which normalises to about 0.004.
-    assert!(max_abs < 0.02, "mid gray should normalise near zero, got {max_abs}");
+    assert!(
+        max_abs < 0.02,
+        "mid gray should normalise near zero, got {max_abs}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -132,7 +135,11 @@ fn a_missing_image_is_a_decode_error_with_the_path() {
     let error = load_image_tensor(Path::new("/nope/missing.png"), &spec())
         .expect_err("missing file must fail");
     assert_eq!(error.code(), hefty_inference::ErrorCode::ImageDecodeFailed);
-    assert!(error.message().contains("missing.png"), "{}", error.message());
+    assert!(
+        error.message().contains("missing.png"),
+        "{}",
+        error.message()
+    );
 }
 
 #[test]
@@ -147,9 +154,13 @@ fn a_directory_is_not_accepted_as_an_image() {
 fn jpeg_input_is_decoded() {
     let dir = temp_dir("jpeg");
     let path = dir.join("photo.jpg");
-    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(90, 70, image::Rgb([200, 30, 30])))
-        .save(&path)
-        .expect("write jpeg");
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        90,
+        70,
+        image::Rgb([200, 30, 30]),
+    ))
+    .save(&path)
+    .expect("write jpeg");
     let tensor = load_image_tensor(&path, &spec()).expect("load jpeg tensor");
     assert_eq!(tensor.len(), 3 * 256 * 256);
     let _ = std::fs::remove_dir_all(&dir);

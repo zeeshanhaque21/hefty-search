@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
 use ort::value::{Tensor, Value};
 
 use crate::error::{ErrorCode, InferenceError};
@@ -10,7 +10,11 @@ use crate::error::{ErrorCode, InferenceError};
 /// Builds an ONNX session with CPU-only, bounded execution.
 ///
 /// Intra-op threads are bounded so a large model cannot spawn one thread per core and starve the UI.
-pub(crate) fn open_session(path: &Path, what: &str, threads: usize) -> Result<Session, InferenceError> {
+pub(crate) fn open_session(
+    path: &Path,
+    what: &str,
+    threads: usize,
+) -> Result<Session, InferenceError> {
     let path_display = path.display().to_string();
     Session::builder()
         .map_err(|e| ort_error(what, &path_display, e))?
@@ -55,21 +59,21 @@ pub(crate) fn run_named_f32(
         .into_iter()
         .map(|(name, value)| (Cow::Borrowed(name), value))
         .collect();
-    let outputs = session
-        .run(inputs)
-        .map_err(|e| InferenceError::new(ErrorCode::Runtime, format!("{what} inference failed: {e}")))?;
+    let outputs = session.run(inputs).map_err(|e| {
+        InferenceError::new(ErrorCode::Runtime, format!("{what} inference failed: {e}"))
+    })?;
     let value: &Value = outputs.get(output_name).ok_or_else(|| {
         InferenceError::new(
             ErrorCode::UnexpectedModelOutput,
             format!("{what} did not produce the expected output {output_name}"),
         )
     })?;
-    let array = value
-        .try_extract_array::<f32>()
-        .map_err(|e| InferenceError::new(
+    let array = value.try_extract_array::<f32>().map_err(|e| {
+        InferenceError::new(
             ErrorCode::UnexpectedModelOutput,
             format!("{what} output {output_name} is not a float32 tensor: {e}"),
-        ))?;
+        )
+    })?;
     let mut out = Vec::with_capacity(array.len());
     for value in array.iter() {
         out.push(*value);

@@ -10,7 +10,9 @@
 
 use std::path::PathBuf;
 
-use hefty_inference::{ErrorCode, InferenceEngine, Manifest, ModelSpec, cosine_similarity, l2_norm};
+use hefty_inference::{
+    cosine_similarity, l2_norm, ErrorCode, InferenceEngine, Manifest, ModelSpec,
+};
 
 /// Model root. `HEFTY_INFERENCE_MODELS` wins; otherwise walk up from the crate directory to find the
 /// repository `models/` directory, because cargo runs integration tests with the crate as cwd.
@@ -133,8 +135,14 @@ fn real_visual_space_separates_matching_from_unrelated_query() {
     let manifest = Manifest::bundled().expect("bundled manifest");
     assert_eq!(embedded.len(), manifest.visual.embedding_dim);
     assert_eq!(matching.len(), manifest.visual.embedding_dim);
-    assert!((l2_norm(&embedded) - 1.0).abs() < 1e-4, "image vector not normalised");
-    assert!(embedded.iter().all(|v| v.is_finite()), "non-finite image embedding");
+    assert!(
+        (l2_norm(&embedded) - 1.0).abs() < 1e-4,
+        "image vector not normalised"
+    );
+    assert!(
+        embedded.iter().all(|v| v.is_finite()),
+        "non-finite image embedding"
+    );
 
     let sim_match = cosine_similarity(&embedded, &matching);
     let sim_unrelated = cosine_similarity(&embedded, &unrelated);
@@ -159,14 +167,22 @@ fn real_text_space_separates_matching_from_unrelated_query() {
     let document = engine
         .embed_document("Invoice 2026-0142, four adjustable desk lamps, total amount due 154.70 EUR, net 30 days.")
         .expect("embed document");
-    let matching = engine.embed_text_query("total amount due").expect("embed query");
+    let matching = engine
+        .embed_text_query("total amount due")
+        .expect("embed query");
     let unrelated = engine
         .embed_text_query("photograph of a bicycle leaning on a brick wall")
         .expect("embed unrelated query");
 
     assert_eq!(document.len(), manifest.text.embedding_dim);
-    assert!((l2_norm(&document) - 1.0).abs() < 1e-4, "document vector not normalised");
-    assert!((l2_norm(&matching) - 1.0).abs() < 1e-4, "query vector not normalised");
+    assert!(
+        (l2_norm(&document) - 1.0).abs() < 1e-4,
+        "document vector not normalised"
+    );
+    assert!(
+        (l2_norm(&matching) - 1.0).abs() < 1e-4,
+        "query vector not normalised"
+    );
 
     let sim_match = cosine_similarity(&document, &matching);
     let sim_unrelated = cosine_similarity(&document, &unrelated);
@@ -262,7 +278,9 @@ fn real_corrupted_cached_file_is_a_checksum_mismatch_not_a_load() {
 
     // A full load over a root that has the corrupt file must refuse, not partially succeed.
     let mut engine = InferenceEngine::new(scratch_root.clone());
-    let error = engine.load().expect_err("a root with a corrupt file must not load");
+    let error = engine
+        .load()
+        .expect_err("a root with a corrupt file must not load");
     assert!(
         matches!(
             error.code(),
@@ -291,13 +309,19 @@ fn real_missing_models_produce_an_actionable_typed_error() {
     let mut engine = InferenceEngine::new(empty.clone());
     let status = engine.status();
     assert!(!status.ready);
-    assert!(status.message.contains("prepare_models"), "{}", status.message);
+    assert!(
+        status.message.contains("prepare_models"),
+        "{}",
+        status.message
+    );
 
     let error = engine.load().expect_err("missing models must not load");
     assert_eq!(error.code(), ErrorCode::ModelsMissing);
 
     // Embedding before load is typed, not a panic and not a silent zero vector.
-    let error = engine.embed_document("anything").expect_err("must not embed unloaded");
+    let error = engine
+        .embed_document("anything")
+        .expect_err("must not embed unloaded");
     assert_eq!(error.code(), ErrorCode::NotLoaded);
 }
 

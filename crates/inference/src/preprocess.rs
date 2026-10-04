@@ -50,7 +50,13 @@ pub fn load_image_tensor(path: &Path, spec: &ImagePreprocess) -> Result<Vec<f32>
     })?;
     let declared_pixels = u64::from(declared_width).saturating_mul(u64::from(declared_height));
     if declared_pixels > spec.max_input_pixels {
-        return Err(too_large(path, declared_width, declared_height, declared_pixels, spec));
+        return Err(too_large(
+            path,
+            declared_width,
+            declared_height,
+            declared_pixels,
+            spec,
+        ));
     }
 
     let reader = ImageReader::open(path)
@@ -120,7 +126,10 @@ fn too_large(
 ///
 /// # Errors
 /// Returns [`ErrorCode::ManifestInvalid`] when the manifest pins an unsupported resample filter.
-pub fn to_tensor(image: &image::DynamicImage, spec: &ImagePreprocess) -> Result<Vec<f32>, InferenceError> {
+pub fn to_tensor(
+    image: &image::DynamicImage,
+    spec: &ImagePreprocess,
+) -> Result<Vec<f32>, InferenceError> {
     let resized = image.resize_exact(spec.width, spec.height, filter_for(spec)?);
     let rgb = resized.to_rgb8();
     let mut tensor = vec![0f32; 3 * spec.height as usize * spec.width as usize];

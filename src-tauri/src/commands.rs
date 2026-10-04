@@ -323,7 +323,9 @@ pub fn image_search_impl(state: &Backend, request: ImageSearchQuery) -> Result<S
         .map(|(id, v)| (id.to_string(), v.to_vec()))
         .collect();
     let cap = request.limit.unwrap_or(50).clamp(1, 500);
-    let hits = crate::search::fusion::rank_visual(&records, &embedding, 0.25);
+    // Share the calibrated floor with the main visual query path.
+    let hits =
+        crate::search::fusion::rank_visual(&records, &embedding, crate::search::VISUAL_MATCH_FLOOR);
     let total = hits.len();
     let candidates: Vec<crate::search::fusion::Candidate> = hits.into_iter().take(cap).collect();
     let plan = crate::search::fusion::QueryPlan {
@@ -478,7 +480,9 @@ fn start_scan(state: &Backend) -> Result<()> {
             "Wait for the current run to finish, or pause it first.",
         ));
     }
-    let with_vectors = state.semantic_ready();
+    // Gate embedding on engine readiness, not on the index already holding
+    // vectors: a fresh library has none yet and must still get them.
+    let with_vectors = state.inference_ready();
 
     let mut handles = Vec::new();
     for root in roots {
@@ -507,7 +511,9 @@ pub fn index_folder_sync(state: &Backend, root: &Path) -> Result<usize> {
     state.store.add_folder(&id, &canonical)?;
     let files = indexer::collect_files(&canonical)?;
     let opts = IndexOptions {
-        with_vectors: state.semantic_ready(),
+        // See start_scan: embedding is gated on engine readiness so a fresh
+        // index can actually acquire its first vectors.
+        with_vectors: state.inference_ready(),
     };
     let mut indexed = 0usize;
     for f in &files {

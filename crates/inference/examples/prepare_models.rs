@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use hefty_inference::{InferenceEngine, prepare_models};
+use hefty_inference::{prepare_models, InferenceEngine};
 
 fn main() -> ExitCode {
     let root = std::env::args()
@@ -38,12 +38,19 @@ fn main() -> ExitCode {
 
     match result {
         Ok(()) => {
-            println!("after: {}", InferenceEngine::new(root.clone()).status().message);
+            println!(
+                "after: {}",
+                InferenceEngine::new(root.clone()).status().message
+            );
             println!("all pinned model files present and digest-verified");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("prepare_models failed [{}]: {}", error.code().as_str(), error.message());
+            eprintln!(
+                "prepare_models failed [{}]: {}",
+                error.code().as_str(),
+                error.message()
+            );
             ExitCode::FAILURE
         }
     }

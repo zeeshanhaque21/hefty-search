@@ -32,8 +32,10 @@ All nine original UI correctness findings now have independent acceptance; the [
 Reference fidelity and native feature gates remain open.
 The passing frontend tests do not establish real indexing, native IPC, or semantic retrieval.
 The first remote frontend CI run [failed on WIP regression-test type errors](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37191268179); this is historical, not the result of the later passing snapshot.
-The inference builder reports real model execution and verified downloads; [independent model review is pending](https://github.com/zeeshanhaque21/hefty-search/blob/6d838f7/docs/verification/006-inference-handoff.md).
-The backend builder reports compilation and 154 passing unit tests, but [integration execution remains unproven](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/008-backend-unit-handoff.md).
+Fresh [independent inference review](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/reviews/003-inference-review.md) passed real photo/document embeddings, model integrity, unit/preprocessing tests, and seven real-model tests.
+Code-level HTTPS host/redirect hardening is still being added to satisfy the network contract; native bridge/fusion remains unproven.
+The backend builder now reports [154 unit tests, 13 integration tests, real Vision OCR retrieval, and real visual indexing/search](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/012-backend-real-indexing.md).
+Independent backend acceptance, an atomic partial-settings repair, and a launched native app are still required.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 
 ## Explicit limits

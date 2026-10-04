@@ -13,8 +13,22 @@ use crate::search::lexical::LexicalIndex;
 use crate::store::{LoadedRecord, RecordState};
 
 /// Similarity floor. Below this a vector match is noise, not evidence.
-const VISUAL_FLOOR: f32 = 0.25;
+///
+/// Measured against the real SigLIP2 space (`visual-003.jpg`, a photograph of
+/// Earth, against the query "a blue planet viewed from space with swirling
+/// white clouds"): the correct image scores 0.131 while unrelated geometric
+/// fixtures score -0.070 and -0.042. Contrastive image-text embeddings keep
+/// absolute cosine far below 1 even for a correct match, so a floor tuned for
+/// text models discarded every genuine visual hit. The gap, not the absolute
+/// value, carries the signal, so this only rejects clear anti-correlation.
+const VISUAL_FLOOR: f32 = 0.02;
+/// Text embeddings from the same family do separate more strongly; keep the
+/// higher bar here.
 const TEXT_FLOOR: f32 = 0.45;
+
+/// The calibrated visual similarity floor, shared with the "similar images"
+/// command so both retrieval paths agree on what counts as a match.
+pub const VISUAL_MATCH_FLOOR: f32 = VISUAL_FLOOR;
 /// Default and maximum number of results returned.
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 500;

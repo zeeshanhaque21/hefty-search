@@ -258,9 +258,19 @@ impl AppState {
         })
     }
 
+    /// Whether the engine can produce vectors right now.
+    ///
+    /// This is the gate for *writing* vectors during indexing. It deliberately
+    /// does not consult the index: on a fresh library `has_visual_vectors` is
+    /// false, so gating on it would mean the first scan never embeds anything
+    /// and semantic search could never bootstrap.
+    pub fn inference_ready(&self) -> bool {
+        self.inference.status().ready
+    }
+
     /// Whether semantic retrieval is currently usable end to end.
     pub fn semantic_ready(&self) -> bool {
-        self.inference.status().ready && self.index.read().expect("index read").has_visual_vectors()
+        self.inference_ready() && self.index.read().expect("index read").has_visual_vectors()
     }
 
     pub fn current_scan_running(&self) -> bool {

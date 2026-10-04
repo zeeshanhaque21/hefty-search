@@ -1,0 +1,232 @@
+/**
+ * Transport-shape regression tests for the real desktop adapter.
+ *
+ * These capture the EXACT payload that crosses the `@tauri-apps/api/core`
+ * `invoke` boundary in production, so a wire regression fails here rather than
+ * as an opaque "invalid args" from the Rust side.
+ *
+ * These assert envelope shape only. The payloads captured here are replayed
+ * through the real Tauri command deserializer in
+ * `.local/frontend-ipc/probe`, which is the native half of this proof.
+ * Mocking `invoke` is not a native reproduction.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ImageSearchRequest } from '../../src/lib/backend';
+import type { SearchRequest, SearchResponse, Settings } from '../../src/lib/types';
+
+/**
+ * Minimal ambient declarations for the capture emitter below.
+ *
+ * `@types/node` is installed but is not in this tsconfig's `types`, and the
+ * root tsconfig is coordinator-owned, so this file declares only the two things
+ * it actually touches rather than reaching outside its ownership to widen types.
+ */
+declare const process: { env: Record<string, string | undefined> };
+
+const invoke = vi.hoisted(() => vi.fn());
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
+
+/** Import after the mocks so the adapter binds to the spy. */
+const { tauriBackend } = await import('../../src/lib/tauriBackend');
+
+interface Captured {
+  command: string;
+  args: Record<string, unknown>;
+}
+
+/**
+ * Runs the adapter with a recording invoke and returns every call made.
+ * The backend resolves with a stub; shape assertions read `captured`.
+ */
+async function capture(runs: Array<() => Promise<unknown>>): Promise<Captured[]> {
+  const captured: Captured[] = [];
+  invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+    captured.push({ command, args });
+    // Enough of a response for the adapter to read its documented field and
+    // return without touching anything else.
+    return { settings: {}, results: [], total: 0, tookMs: 0 };
+  });
+  for (const run of runs) await run();
+  return captured;
+}
+
+const SEARCH_REQUEST: SearchRequest = {
+  query: 'quarterly report',
+  kind: 'document',
+  sort: 'newest',
+  folderId: 'folder-under-test',
+  dateFrom: '2026-01-01T00:00:00Z',
+  dateTo: '2026-02-01T00:00:00Z',
+  limit: 25,
+  offset: 5,
+};
+
+const IMAGE_REQUEST: ImageSearchRequest = {
+  imagePath: '/tmp/does-not-exist.png',
+  screenCapture: false,
+  query: 'blue sky',
+  limit: 10,
+};
+
+/** Full settings as the Rust `Settings` struct requires them. */
+const FULL_SETTINGS: Settings = {
+  theme: 'system',
+  reducedMotion: false,
+  indexingMode: 'manual',
+  backpackEnabled: true,
+  peopleEnabled: false,
+  resultsPerGroup: 50,
+};
+
+beforeEach(() => {
+  invoke.mockReset();
+});
+
+/**
+ * Capture emitter for the native probe.
+ *
+ * Run with HEFTY_IPC_CAPTURE=<path> to record what the REAL adapter sends, so
+ * the Rust probe replays production payloads instead of hand-written JSON that
+ * could drift from the adapter. Skipped entirely when the flag is unset, so the
+ * normal test run stays a pure assertion suite.
+ *
+ * This emits the adapter's CURRENT behaviour only. It cannot emit the
+ * pre-fix flat-spread payloads, because the adapter no longer produces them;
+ * those live in the probe as an explicitly-labelled historical regression
+ * reproducer.
+ */
+describe.runIf(Boolean(process.env.HEFTY_IPC_CAPTURE))('ipc envelope capture', () => {
+  it('records the payloads the adapter actually emits', async () => {
+    const calls = await capture([
+      () => tauriBackend.search(SEARCH_REQUEST),
+      () => tauriBackend.imageSearch(IMAGE_REQUEST) as Promise<SearchResponse>,
+      () => tauriBackend.getPreview('result-under-test'),
+      () => tauriBackend.removeFolder('folder-under-test'),
+      () => tauriBackend.renameFile('result-under-test', 'renamed.txt'),
+      () => tauriBackend.updateSettings({ theme: 'dark' }),
+    ]);
+
+    const target = process.env.HEFTY_IPC_CAPTURE as string;
+    const { writeFile } = await import('node:fs/promises' as string);
+    await writeFile(
+      target,
+      `${JSON.stringify(
+        {
+          _generatedBy: 'tests/ui/tauriBackend.test.ts (HEFTY_IPC_CAPTURE)',
+          _note: 'Emitted by the real src/lib/tauriBackend.ts adapter. Do not hand-edit.',
+          search: calls[0],
+          imageSearch: calls[1],
+          getPreview: calls[2],
+          removeFolder: calls[3],
+          renameFile: calls[4],
+          updateSettingsPartial: calls[5],
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+  });
+});
+
+describe('search transport envelope', () => {
+  it('wraps the request in a single `query` key, matching the Rust `query: SearchQuery` parameter', async () => {
+    const [call] = await capture([() => tauriBackend.search(SEARCH_REQUEST)]);
+
+    expect(call?.command).toBe('search');
+    // `commands::search(state, query: SearchQuery)` deserializes a NAMED
+    // argument. A spread payload puts `query: "quarterly report"` (a string)
+    // where a `SearchQuery` object is required, so the string fails to
+    // deserialize and the command never runs.
+    expect(Object.keys(call?.args ?? {})).toEqual(['query']);
+    expect(call?.args.query).toEqual(SEARCH_REQUEST);
+  });
+
+  it('never sends a bare string where the command expects an object', async () => {
+    const [call] = await capture([() => tauriBackend.search({ query: 'plain' })]);
+
+    expect(typeof call?.args.query).toBe('object');
+    expect(call?.args.query).not.toBe('plain');
+  });
+});
+
+describe('image search transport envelope', () => {
+  it('wraps the request in a single `request` key, matching the Rust `request: ImageSearchQuery` parameter', async () => {
+    const [call] = await capture([
+      () => tauriBackend.imageSearch(IMAGE_REQUEST) as Promise<SearchResponse>,
+    ]);
+
+    expect(call?.command).toBe('image_search');
+    // `commands::image_search(state, request: ImageSearchQuery)` deserializes a
+    // NAMED argument, same failure mode as `search`.
+    expect(Object.keys(call?.args ?? {})).toEqual(['request']);
+    expect(call?.args.request).toEqual(IMAGE_REQUEST);
+  });
+});
+
+describe('scalar-argument envelopes', () => {
+  it('passes resultId as a named argument', async () => {
+    const [call] = await capture([() => tauriBackend.getPreview('result-under-test')]);
+
+    expect(call?.command).toBe('get_preview');
+    expect(call?.args).toEqual({ resultId: 'result-under-test' });
+  });
+
+  it('passes folderId as a named camelCase argument', async () => {
+    const [call] = await capture([() => tauriBackend.removeFolder('folder-under-test')]);
+
+    expect(call?.command).toBe('remove_folder');
+    expect(call?.args).toEqual({ folderId: 'folder-under-test' });
+  });
+
+  it('passes paths as a named argument', async () => {
+    const [call] = await capture([() => tauriBackend.addFolders(['/tmp/a', '/tmp/b'])]);
+
+    expect(call?.command).toBe('add_folders');
+    expect(call?.args).toEqual({ paths: ['/tmp/a', '/tmp/b'] });
+  });
+});
+
+/**
+ * PENDING CONTRACT, currently failing by design.
+ *
+ * `Backend.updateSettings` accepts `Partial<Settings>` but
+ * `commands::update_settings(state, settings: Settings)` deserializes a FULL
+ * struct with no `#[serde(default)]` on any field. The adapter forwards the
+ * partial straight through, so any partial update is rejected by the argument
+ * parser before the handler runs.
+ *
+ * The fix is NOT a frontend read-modify-write of `get_state` + full merge: that
+ * races the backend's authoritative settings and can silently drop a
+ * concurrent change. The backend must accept a typed partial patch and apply it
+ * atomically under the same lock that owns the settings. That is backend-owned
+ * work, tracked in .local/frontend-ipc/handoff.json.
+ *
+ * This test asserts the required contract so it flips green when the backend
+ * lands the typed patch. It is excluded from the passing suite until then.
+ */
+describe.skip('update_settings partial patch (backend-owned, pending)', () => {
+  it('accepts a partial patch under a `settings` key', async () => {
+    const [call] = await capture([() => tauriBackend.updateSettings({ theme: 'dark' })]);
+
+    expect(call?.command).toBe('update_settings');
+    expect(call?.args.settings).toEqual({ theme: 'dark' });
+  });
+
+  it('does not round-trip the whole authoritative settings object to patch one field', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'get_state') return { settings: FULL_SETTINGS };
+      return { settings: FULL_SETTINGS };
+    });
+
+    await tauriBackend.updateSettings({ theme: 'dark' });
+
+    // A get_state + full merge would emit this second call. It must not.
+    const getStateCalls = invoke.mock.calls.filter(([command]) => command === 'get_state');
+    expect(getStateCalls).toHaveLength(0);
+  });
+});

@@ -281,6 +281,67 @@ impl Default for Settings {
     }
 }
 
+/// A partial settings update: every field is optional and an omitted field
+/// means "leave it alone".
+///
+/// The frontend sends only what the user changed. Taking a full `Settings`
+/// instead would make every toggle carry the entire object, which both widens
+/// the race window and lets a stale client value silently overwrite a newer one.
+/// Unknown fields are rejected rather than ignored so a misspelled key fails
+/// loudly instead of appearing to succeed.
+///
+/// `people_supported` is a backend-derived capability flag, not a user
+/// preference, so it is accepted only to be ignored: it is declared here as an
+/// explicit read-only sink rather than left to `deny_unknown_fields`, which
+/// documents the policy in the type. The backend always keeps reporting its own
+/// value, so a client cannot grant itself a feature that does not exist.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettingsPatch {
+    pub theme: Option<ThemeMode>,
+    /// Note the frontend field is `reducedMotion`, not `reduceMotion`.
+    pub reduced_motion: Option<bool>,
+    pub indexing_mode: Option<IndexingMode>,
+    pub backpack_enabled: Option<bool>,
+    /// Opt-in people search. Refused while the lane is unimplemented; see
+    /// `AppState::update_settings`.
+    pub people_enabled: Option<bool>,
+    pub results_per_group: Option<usize>,
+    /// READ-ONLY. Accepted so a client echoing the full state does not fail,
+    /// then ignored: see the type-level note. Never read by `apply`.
+    pub people_supported: Option<bool>,
+}
+
+impl SettingsPatch {
+    /// Apply the patch, returning the full resulting settings.
+    ///
+    /// `Option::zip`-style merging is used deliberately: a field is replaced
+    /// only when it is `Some`, so an explicit `false` is applied while an
+    /// omitted field is preserved. A truthiness merge would get this backwards.
+    pub fn apply(&self, base: &Settings) -> Settings {
+        let mut next = base.clone();
+        if let Some(v) = self.theme {
+            next.theme = v;
+        }
+        if let Some(v) = self.reduced_motion {
+            next.reduced_motion = v;
+        }
+        if let Some(v) = self.indexing_mode {
+            next.indexing_mode = v;
+        }
+        if let Some(v) = self.backpack_enabled {
+            next.backpack_enabled = v;
+        }
+        if let Some(v) = self.people_enabled {
+            next.people_enabled = v;
+        }
+        if let Some(v) = self.results_per_group {
+            next.results_per_group = v;
+        }
+        next
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {

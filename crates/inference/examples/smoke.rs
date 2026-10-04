@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hefty_inference::{InferenceEngine, cosine_similarity, l2_norm, prepare_models};
+use hefty_inference::{cosine_similarity, l2_norm, prepare_models, InferenceEngine};
 
 /// Fixture image size. Large enough to be a real photo-like raster, small enough to generate instantly.
 const FIXTURE_SIZE: u32 = 320;
@@ -67,7 +67,11 @@ fn run() -> Result<(), String> {
     let unrelated = time("embed_visual_query(unrelated)", || {
         engine.embed_visual_query("an aerial photograph of a snowy mountain range")
     })?;
-    println!("image embedding: dim={} l2={:.6}", image.len(), l2_norm(&image));
+    println!(
+        "image embedding: dim={} l2={:.6}",
+        image.len(),
+        l2_norm(&image)
+    );
     println!(
         "visual query embedding: dim={} l2={:.6}",
         matching.len(),
@@ -86,8 +90,14 @@ fn run() -> Result<(), String> {
 
     // Document-text space. A single query pair can be near-tied on a short fixture, so rank several
     // queries against the fixture document and require the two on-topic ones to outrank the rest.
-    let document = time("embed_document", || engine.embed_document(&document_text(&document_path)))?;
-    println!("document embedding: dim={} l2={:.6}", document.len(), l2_norm(&document));
+    let document = time("embed_document", || {
+        engine.embed_document(&document_text(&document_path))
+    })?;
+    println!(
+        "document embedding: dim={} l2={:.6}",
+        document.len(),
+        l2_norm(&document)
+    );
 
     let mut scores: Vec<(&str, f32)> = Vec::new();
     for query in [
@@ -139,7 +149,11 @@ fn run() -> Result<(), String> {
     // Negative paths are typed errors, never silent fallbacks.
     match engine.embed_visual_query("   ") {
         Ok(_) => return Err("empty visual query unexpectedly succeeded".to_string()),
-        Err(e) => println!("empty visual query -> {}: {}", e.code().as_str(), e.message()),
+        Err(e) => println!(
+            "empty visual query -> {}: {}",
+            e.code().as_str(),
+            e.message()
+        ),
     }
     match engine.embed_image(Path::new("/nonexistent/definitely-missing.png")) {
         Ok(_) => return Err("missing image unexpectedly succeeded".to_string()),
@@ -150,7 +164,10 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn time<T>(label: &str, f: impl FnOnce() -> Result<T, hefty_inference::InferenceError>) -> Result<T, String> {
+fn time<T>(
+    label: &str,
+    f: impl FnOnce() -> Result<T, hefty_inference::InferenceError>,
+) -> Result<T, String> {
     let started = std::time::Instant::now();
     let value = f().map_err(|e| format!("{label} [{}]: {}", e.code().as_str(), e.message()))?;
     println!("{label}: {:.2?}", started.elapsed());

@@ -59,7 +59,12 @@ pub struct ImagePreprocess {
     pub width: u32,
     /// Target height in pixels.
     pub height: u32,
-    /// Resampling filter name. Only `bicubic` is implemented.
+    /// Resampling filter name: `bilinear`, `nearest`, or `bicubic`.
+    ///
+    /// Named after Pillow's `resample` integers in the model's own `preprocessor_config.json`, so
+    /// `bilinear` here means what it means upstream. The bundled manifest pins `bilinear` because
+    /// that config pins `"resample": 2`, which is Pillow's `BILINEAR`, not bicubic.
+    /// See [`crate::preprocess::filter_for`] for the mapping and the error on an unknown name.
     pub resample: String,
     /// Multiplier applied to 8-bit samples before normalisation.
     pub rescale_factor: f32,
@@ -137,9 +142,7 @@ impl Manifest {
                 "visual model spec is missing its image preprocessing block",
             ));
         }
-        if self.visual.query_prefix != self.text.query_prefix
-            && self.text.query_prefix.is_empty()
-        {
+        if self.visual.query_prefix != self.text.query_prefix && self.text.query_prefix.is_empty() {
             return Err(InferenceError::new(
                 ErrorCode::ManifestInvalid,
                 "text model spec must declare a query prefix or an explicitly empty one",
@@ -181,6 +184,9 @@ impl Manifest {
 
 impl ModelSpec {
     /// Rejects a spec that could not produce trustworthy embeddings.
+    ///
+    /// URL policy is checked here, before any network call, so a tampered manifest cannot send a
+    /// request to a host outside the allowlist. See [`crate::url_policy`].
     ///
     /// # Errors
     /// Returns [`ErrorCode::ManifestInvalid`] with the specific inconsistency.
@@ -245,6 +251,8 @@ impl ModelSpec {
                     ),
                 ));
             }
+            // Refuse a url the download policy would reject, before any socket is opened.
+            crate::url_policy::UrlPolicy::default().check(&file.url)?;
             if file.path.contains("..") || file.path.starts_with('/') {
                 return Err(InferenceError::new(
                     ErrorCode::ManifestInvalid,

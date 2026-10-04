@@ -24,7 +24,11 @@ fn bundled_manifest_is_pinned_and_valid() {
     assert_eq!(manifest.text.license, "Apache-2.0");
 
     for spec in [&manifest.visual, &manifest.text] {
-        assert!(!spec.revision.is_empty(), "{} has no pinned revision", spec.id);
+        assert!(
+            !spec.revision.is_empty(),
+            "{} has no pinned revision",
+            spec.id
+        );
         assert!(!spec.repository.is_empty());
         for file in &spec.files {
             assert_eq!(
@@ -35,13 +39,18 @@ fn bundled_manifest_is_pinned_and_valid() {
                 file.path
             );
             assert!(
-                file.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                file.sha256
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
                 "{} digest for {} is not lowercase hex",
                 spec.id,
                 file.path
             );
             assert!(file.bytes > 0);
-            assert!(file.url.contains(&spec.revision), "url is not pinned to the revision");
+            assert!(
+                file.url.contains(&spec.revision),
+                "url is not pinned to the revision"
+            );
         }
     }
 }
@@ -49,18 +58,31 @@ fn bundled_manifest_is_pinned_and_valid() {
 #[test]
 fn manifest_pins_every_file_the_onnx_graphs_need() {
     let manifest = Manifest::bundled().expect("bundled manifest");
-    let visual_paths: Vec<&str> = manifest.visual.files.iter().map(|f| f.path.as_str()).collect();
+    let visual_paths: Vec<&str> = manifest
+        .visual
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
     // ONNX external data for the text tower must sit beside the graph under exactly that name.
     assert!(visual_paths.contains(&"vision_model.onnx"));
     assert!(visual_paths.contains(&"text_model.onnx"));
     assert!(visual_paths.contains(&"text_model.onnx_data"));
     assert!(visual_paths.contains(&"tokenizer.json"));
 
-    let text_paths: Vec<&str> = manifest.text.files.iter().map(|f| f.path.as_str()).collect();
+    let text_paths: Vec<&str> = manifest
+        .text
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
     assert!(text_paths.contains(&"model.onnx"));
     assert!(text_paths.contains(&"tokenizer.json"));
 
-    assert!(manifest.total_bytes() > 1_000_000_000, "pinned set is implausibly small");
+    assert!(
+        manifest.total_bytes() > 1_000_000_000,
+        "pinned set is implausibly small"
+    );
 }
 
 #[test]
@@ -94,7 +116,9 @@ fn manifest_rejects_a_path_that_escapes_the_model_directory() {
     let manifest = Manifest::bundled().expect("bundled manifest");
     let mut tampered = manifest.clone();
     tampered.visual.files[0].path = "../escape.onnx".to_string();
-    let error = tampered.validate().expect_err("escaping path must be rejected");
+    let error = tampered
+        .validate()
+        .expect_err("escaping path must be rejected");
     assert_eq!(error.code(), ErrorCode::ManifestInvalid);
 }
 
@@ -103,7 +127,9 @@ fn manifest_rejects_a_spec_without_a_licence() {
     let manifest = Manifest::bundled().expect("bundled manifest");
     let mut tampered = manifest.clone();
     tampered.text.license = String::new();
-    let error = tampered.validate().expect_err("missing licence must be rejected");
+    let error = tampered
+        .validate()
+        .expect_err("missing licence must be rejected");
     assert!(error.message().contains("licence"), "{}", error.message());
 }
 
@@ -112,7 +138,9 @@ fn manifest_rejects_a_spec_without_image_preprocessing() {
     let manifest = Manifest::bundled().expect("bundled manifest");
     let mut tampered = manifest.clone();
     tampered.visual.image = None;
-    let error = tampered.validate().expect_err("missing image block must be rejected");
+    let error = tampered
+        .validate()
+        .expect_err("missing image block must be rejected");
     assert!(error.message().contains("image"), "{}", error.message());
 }
 
@@ -152,9 +180,17 @@ fn model_status_and_progress_serialise_camel_case() {
 
 #[test]
 fn progress_fraction_is_clamped_and_zero_safe() {
-    let over = ModelProgress { downloaded_bytes: 20, total_bytes: 10, message: String::new() };
+    let over = ModelProgress {
+        downloaded_bytes: 20,
+        total_bytes: 10,
+        message: String::new(),
+    };
     assert!((over.fraction() - 1.0).abs() < 1e-6);
-    let zero = ModelProgress { downloaded_bytes: 0, total_bytes: 0, message: String::new() };
+    let zero = ModelProgress {
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        message: String::new(),
+    };
     assert_eq!(zero.fraction(), 0.0);
 }
 
@@ -163,7 +199,10 @@ fn error_serialises_code_and_message_for_the_bridge() {
     let error = InferenceError::new(ErrorCode::ModelsMissing, "run prepare_models");
     let json = serde_json::to_string(&error).expect("serialise error");
     assert!(json.contains("\"code\":\"modelsMissing\""), "{json}");
-    assert!(json.contains("\"message\":\"run prepare_models\""), "{json}");
+    assert!(
+        json.contains("\"message\":\"run prepare_models\""),
+        "{json}"
+    );
     assert_eq!(error.to_string(), "run prepare_models");
 }
 
@@ -287,13 +326,20 @@ fn a_stub_file_with_the_right_size_is_still_a_checksum_mismatch() {
     let error = Manifest::verify_spec_files(&root, &manifest.text)
         .expect_err("a stub file must not verify");
     assert_eq!(error.code(), ErrorCode::ChecksumMismatch);
-    assert!(error.message().contains("prepare_models"), "{}", error.message());
+    assert!(
+        error.message().contains("prepare_models"),
+        "{}",
+        error.message()
+    );
 
     let mut engine = hefty_inference::InferenceEngine::new(root.clone());
     let error = engine.load().expect_err("a stub model must not load");
     // The visual model's files are absent too, so the first reported failure may be either.
     assert!(
-        matches!(error.code(), ErrorCode::ChecksumMismatch | ErrorCode::ModelsMissing),
+        matches!(
+            error.code(),
+            ErrorCode::ChecksumMismatch | ErrorCode::ModelsMissing
+        ),
         "unexpected code {}",
         error.code().as_str()
     );
@@ -307,7 +353,11 @@ fn a_missing_file_is_reported_as_models_missing_not_a_checksum_failure() {
     let error = Manifest::verify_spec_files(&root, &manifest.text)
         .expect_err("absent files must not verify");
     assert_eq!(error.code(), ErrorCode::ModelsMissing);
-    assert!(error.message().contains("prepare_models"), "{}", error.message());
+    assert!(
+        error.message().contains("prepare_models"),
+        "{}",
+        error.message()
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -21,6 +21,7 @@ pub mod manifest;
 pub mod preprocess;
 mod session;
 mod types;
+pub mod url_policy;
 
 pub use error::{ErrorCode, InferenceError};
 pub use manifest::{ImagePreprocess, Manifest, ManifestFile, ModelSpec};
@@ -216,7 +217,11 @@ mod tests {
     fn l2_norm_is_one_after_normalisation() {
         let mut vector = vec![3.0f32, 4.0, 0.0];
         l2_normalize(&mut vector);
-        assert!((l2_norm(&vector) - 1.0).abs() < 1e-6, "got {}", l2_norm(&vector));
+        assert!(
+            (l2_norm(&vector) - 1.0).abs() < 1e-6,
+            "got {}",
+            l2_norm(&vector)
+        );
         assert!((vector[0] - 0.6).abs() < 1e-6);
         assert!((vector[1] - 0.8).abs() < 1e-6);
     }
@@ -243,7 +248,10 @@ mod tests {
         assert!((cosine_similarity(&a, &unit_scaled) - 1.0).abs() < 1e-6);
 
         // A 45-degree vector: both components 1/sqrt(2).
-        let diagonal = vec![std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2];
+        let diagonal = vec![
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ];
         assert!((cosine_similarity(&a, &diagonal) - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
     }
 

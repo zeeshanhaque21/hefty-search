@@ -63,7 +63,12 @@ export const tauriBackend: Backend = {
     }
   },
 
-  search: (request: SearchRequest) => call<SearchResponse>('search', { ...request }),
+  // The envelope is load-bearing, not cosmetic. `commands::search` takes a
+  // NAMED `query: SearchQuery` parameter, so a spread payload would hand the
+  // bare query string to the argument parser and fail with "invalid type:
+  // string, expected struct SearchQuery". Proved natively in
+  // .local/frontend-ipc/probe.
+  search: (request: SearchRequest) => call<SearchResponse>('search', { query: request }),
   pauseIndexing: () => call<AppState>('pause_indexing'),
   resumeIndexing: () => call<AppState>('resume_indexing'),
 
@@ -81,13 +86,28 @@ export const tauriBackend: Backend = {
     await call<null>('rename_file', { resultId, newName });
   },
 
-  imageSearch: (request: ImageSearchRequest) => call<SearchResponse>('image_search', { ...request }),
+  // Same named-parameter rule as `search`: `commands::image_search` takes
+  // `request: ImageSearchQuery`.
+  imageSearch: (request: ImageSearchRequest) => call<SearchResponse>('image_search', { request }),
 
   getModelStatus: () => call<ModelStatus>('get_model_status'),
   prepareModels: () => call<ModelStatus>('prepare_models'),
 
+  // KNOWN GAP, backend-owned. `commands::update_settings` deserializes a FULL
+  // `Settings` struct with no per-field `#[serde(default)]`, so any partial
+  // update is rejected at the argument parser before the handler runs. Proved
+  // natively: "missing field `reducedMotion`". See
+  // .local/frontend-ipc/handoff.json.
+  //
+  // Deliberately NOT worked around with get_state + full merge on the frontend:
+  // that races the backend's authoritative settings and can silently drop a
+  // concurrent change. The correct fix is a typed partial patch applied
+  // atomically under the lock that owns settings, on the backend.
+  //
+  // The adapter still forwards the partial unchanged: that is the shape the
+  // backend patch will accept, and it keeps the gap visible rather than
+  // half-masking it.
   updateSettings: async (settings: Partial<Settings>) => {
-    // Backend owns the authoritative settings object; take the whole thing back.
     const state = await call<AppState>('update_settings', { settings });
     return state.settings;
   },

@@ -29,6 +29,18 @@ Support an explicit project-local test data root so native acceptance runs never
 - get_model_status and prepare_models: model readiness/progress, no silent fallback.
 - update_settings: indexing mode, theme, reduced motion, Backpack and opt-in people controls.
 
+### Native wire boundary
+
+Tauri arguments use the Rust command parameter names, not only the fields inside a request struct.
+The search command takes a query object, so its envelope is `{ "query": { "query": "text", "kind": "photo", "folderId": "selected-id", "sort": "best", "limit": 50, "offset": 0 } }` with optional filters omitted when unused.
+The image_search command takes a request object, so its envelope is `{ "request": { "imagePath": "explicitly-selected-file", "screenCapture": false } }`.
+Result actions use resultId, folder removal uses folderId, and rename requires an explicit newName collected from the user before dispatch.
+Do not mistake a passing synthetic Backend adapter test for passing production Tauri argument deserialization.
+Capture frontend-emitted envelopes and validate them through actual command deserialization in the native integration gate.
+update_settings accepts a patch of user-editable settings and must preserve omitted values atomically on the backend, returning the full authoritative AppState.
+Do not implement partial settings updates by fetching and resending an entire stale settings object from the frontend.
+Backend-derived capabilities such as peopleSupported are not user-editable patch fields.
+
 ## Search result
 
 Each result contains id, path, name, kind, score, matchType, snippet, optional thumbnailUrl, and optional timestampSeconds.
@@ -69,6 +81,9 @@ prepare_models(model_root: &Path, progress: impl FnMut(ModelProgress)) returns R
 ModelProgress has downloaded_bytes, total_bytes, and message fields.
 The backend builder must adapt to those signatures rather than edit the inference crate.
 Model download must use pinned manifest digests and remain separate from ordinary search execution.
+Inference status.ready means valid sessions are loaded in memory, not that every cached file was just rehashed.
+Reverify pinned cache digests on load; do not hash the full model cache on every progress poll.
+Search semanticReady remains the stronger per-request predicate defined above.
 
 The mutable engine is serialized behind a dedicated inference worker or mutex.
 Do not hold database locks during model loading, inference, downloads, OCR, or extraction.
