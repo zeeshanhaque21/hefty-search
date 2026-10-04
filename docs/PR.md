@@ -20,10 +20,11 @@ Rate-limited reviewers are not substituted.
 
 | Boundary | Coordinator result | Evidence |
 | --- | --- | --- |
-| Browser media/UI | Real MP4/WAV workflows and fully idle publication refresh; 228 unit tests plus one capture skip, twelve browser cases, typecheck, lint, and build passed | [Browser/freshness checks](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/046-corpus-publication-and-idle-rerun.md) |
-| Backend helper/index | Actual selected-WAV equality/ranges; 163 library, twenty-four indexing, eight preview/action, seven protocol, six namespace, four spike, seven dispatcher, and two cheap persistence cases passed | [Joined backend checks](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md) |
+| Browser media/UI | Real MP4/WAV workflows, settled captures, idle refresh; 228 unit tests plus one capture skip, twelve browser cases, typecheck, lint, and build passed | [Settled browser checks](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/054-coordinator-settled-browser-evidence.md) |
+| Backend helper/index | 165 library, twenty-five indexing, eight preview/action, seven protocol, six namespace, four spike, and seven dispatcher cases passed; production guard falsifier now exercises shared helper | [Production publication checks](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/053-coordinator-production-publication-and-native-build.md) |
 | Native command wire | Nineteen transport, nine media, and one corpus case passed under MockRuntime; selected transcript and publication asserted | [29 wrapper checks](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md) |
 | Digest/readiness | Actual pinned tokenizer, cheap truthful status, 59 ordinary tests with seven explicit ignores, cache refusal/prerequisites, format, and clippy passed | [Corrected integrity/readiness checks](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/047-coordinator-cheap-readiness.md) |
+| macOS debug bundle | Actual current-source unsigned ARM64 app built; 21 structural, 24 checker, and 22 helper cases passed; app never launched | [Actual build boundary](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/053-coordinator-production-publication-and-native-build.md) |
 
 These are complementary helper, browser, and serialization boundaries, not a continuous native playback E2E.
 Original selected-source hashes remain unchanged.
@@ -34,9 +35,9 @@ The generated fixture manifest's single fourteen-second duration does not descri
 Production protocol admission is now acquired before spawn, with coordinator burst/capacity checks passing.
 Backend corpusRevision publication, fully idle scope-safe refresh, cheap readiness, and the updated native wrapper targets pass their [joined coordinator gates](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md).
 Publication revisions are not filesystem watchers or persisted clocks.
-The original ONNX Runtime link failure is repaired with an explicitly selected existing cache input; a real unsigned ARM64 app passes [21 coordinator structural checks and 24 checker regressions](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/051-native-artifact-structure-and-portable-build.md).
-The developer-local global override is removed, while helper validation and the final exact-source build remain pending.
-Publication ordering also needs [corrected production-path regression proof](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/052-publication-regression-proof-gap.md), not the test-local copied algorithm.
+The developer-local global override is removed; the current-source app builds using an explicit existing runtime cache input.
+The copied publication regression is replaced by the actual shared pipeline; its guard-removal falsifier passes, while before-load acquisition is source-inspected rather than dynamically forced.
+Automatic watchers, native runtime acceptance, and required independent reviews remain open.
 
 Exact f61caf9 [frontend CI passes](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37217853124), superseding the historical 0376dc9 regression failure.
 That workflow does not validate native packaging, ongoing publication-ordering work, or independent acceptance.

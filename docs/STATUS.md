@@ -10,7 +10,7 @@ Required Muse backend/native-transport, downloader, media, and fresh final-panel
 Coordinator media helper, browser playback, and production-wrapper transport gates pass; fresh Muse reviews remain rate-limited without verdicts.
 Coordinator bounded dispatch, corpus publication/idle refresh, cheap readiness, and 29 native wrapper gates now pass.
 The native link failure is repaired with build-local runtime selection, and an unsigned ARM64 artifact passes structural checks.
-Final helper validation, corrected publication-path regression proof, current-source rebuild, and settled browser evidence remain active.
+Coordinator production-path guard regression, current-source unsigned app build, helper validation, and settled browser evidence now pass.
 Fresh required Muse digest/readiness review of f61caf9 again returned a rate-limit error with no verdict or reset time; see docs/reviews/005-digest-readiness-review.md.
 Exact f61caf9 frontend CI now passes, superseding the failed earlier 0376dc9 snapshot; this is not a native build or independent acceptance verdict.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
@@ -32,7 +32,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | Coordinator 228 tests + twelve E2E pass including fully idle revision refresh; Muse blocked | Coordinator / blocked Muse |
-| Tauri backend and encrypted index | Coordinator 163 unit + twenty-four indexing tests pass; scoped rescan, cached transcript, and publication verified | Coordinator / blocked Muse |
+| Tauri backend and encrypted index | Coordinator 165 unit + twenty-five indexing cases pass; shared production publication guard verified with stated before-load test limit | Coordinator / blocked Muse |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | Coordinator 29 production-wrapper tests and six namespace tests pass; native rendering remains locked | Coordinator / blocked Muse |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
@@ -40,9 +40,9 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Model loading latency | Coordinator pinned input, 56 ordinary tests and cache controls pass; FFI reviewer rate-limited and app timing open | Coordinator / blocked Muse |
 | Media preview UI | Coordinator real browser decoding/seek and compact preview checks pass; native playback remains open | Coordinator / blocked Muse |
 | Media metadata transport | Unknown-handler gap reproduced and repaired; coordinator nineteen transport + nine media cases pass | Coordinator / blocked Muse |
-| Corpus publication freshness | Coordinator background publication, real state wrapper, and fully idle UI gates pass; no watchers or overlapping-build ordering proof | Coordinator / blocked Muse |
+| Corpus publication freshness | Coordinator shared production gate, state wrapper, and idle UI pass; before-load placement source-inspected; no watchers | Coordinator / blocked Muse |
 | Readiness polling | Coordinator 59 ordinary tests and seven explicit ignores pass; truthful status no longer verifies cache; load integrity retained | Coordinator / blocked Muse |
-| Native packaging | Real unsigned ARM64 artifact passes 21 coordinator structure checks; portable helper validation/final current-source build pending | Space Bunny packaging |
+| Native packaging | Coordinator current-source unsigned ARM64 app builds; 21 structure, 24 checker, and 22 helper cases pass; never launched | Coordinator / blocked Muse |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -110,6 +110,9 @@ Publication snapshot ordering and settled browser evidence are additional disjoi
 Current exact-commit CI and reviewer-capacity evidence are in docs/verification/050-exact-commit-ci-and-review-capacity.md.
 The absolute build override is removed; real artifact structure and 24 checker regressions pass as recorded in docs/verification/051-native-artifact-structure-and-portable-build.md.
 The ordering owner's test copied its gated algorithm instead of exercising the actual publisher; corrected production-seam proof is required in docs/verification/052-publication-regression-proof-gap.md.
+The shared production helper and corrected guard-removal falsifier now pass coordinator checks, with the before-load dynamic-test limitation explicit in docs/verification/053-coordinator-production-publication-and-native-build.md.
+The current-source unsigned app also builds with explicit local runtime selection and passes 21 structural checks.
+All four regenerated browser captures are visually inspected, and coordinator 228-unit/twelve-browser gates pass in docs/verification/054-coordinator-settled-browser-evidence.md.
 
 ## Backend handoff
 

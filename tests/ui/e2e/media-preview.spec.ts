@@ -22,18 +22,37 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  * through a structural cast, exactly as the existing specs do.
  */
 
-const OUT = '.local/ui-media-preview';
+const OUT = 'docs/evidence/browser-media';
 
 /** Clip facts read from the files themselves with ffprobe, asserted not assumed. */
 const CLIP_SECONDS = 14;
 const AUDIO_SECONDS = 8.761438;
 const VIDEO_OFFSET = 7.5;
 
+/** Structural view of the PNG bytes Playwright returns. No node types in scope. */
+interface PngBytes {
+  length: number;
+  [index: number]: number;
+}
+
+function identicalPng(left: unknown, right: unknown): boolean {
+  const a = left as PngBytes;
+  const b = right as PngBytes;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 interface MediaState {
   duration: number;
   currentTime: number;
   paused: boolean;
   readyState: number;
+  /** True while the browser is moving the playhead. Not an element-state proxy
+   * for "painted", which is why the settle gate also compares renders. */
+  seeking: boolean;
   error: { code: number } | null;
 }
 
@@ -57,6 +76,7 @@ async function decoded(media: Locator): Promise<MediaState> {
       currentTime: element.currentTime,
       paused: element.paused,
       readyState: element.readyState,
+      seeking: element.seeking,
       error: element.error,
     };
   });
@@ -64,6 +84,67 @@ async function decoded(media: Locator): Promise<MediaState> {
 
 function seekNow(media: Locator) {
   return media.evaluate((node) => (node as unknown as MediaState).currentTime);
+}
+
+/**
+ * Waits until the element is genuinely ready at `seconds`, and then until the
+ * PAINTED SURFACE has stopped changing.
+ *
+ * The element state is necessary and not sufficient, and the earlier captures
+ * proved why. `readyState >= 2`, `seeking === false` and `currentTime === 7.5`
+ * were all true within a few milliseconds of the seek, and the screenshot taken
+ * then still carried Chromium's buffering arc across the middle of the frame.
+ * Nothing readable on the element distinguishes that moment from the settled one:
+ * `requestVideoFrameCallback` never fires for a paused video, because no new frame
+ * is ever presented, and `getVideoPlaybackQuality()` reports nothing here.
+ *
+ * So the second half of the gate is the paint itself: two screenshots compared
+ * byte for byte. Measured, the element render is identical at 800ms and 1600ms and
+ * differs at 0ms and 400ms, so this is a stability check with a real threshold
+ * rather than a sleep for looks. It fails loudly if the surface never settles
+ * instead of quietly producing a hollow green.
+ *
+ * Nothing is hidden to achieve it: the native controls stay, no CSS is injected,
+ * nothing is cropped and the poster is not overlaid. A glyph that refused to clear
+ * would be reported as a glyph, not edited out.
+ */
+async function settledAt(media: Locator, seconds: number) {
+  await expect
+    .poll(
+      () =>
+        media.evaluate((node, target) => {
+          const element = node as unknown as MediaState;
+          return (
+            element.readyState >= 4 &&
+            !element.seeking &&
+            Math.abs(element.currentTime - target) < 0.25
+          );
+        }, seconds),
+      { timeout: 15_000, message: `the element settles on ${seconds}s` },
+    )
+    .toBe(true);
+
+  let previous = await media.screenshot();
+  await expect
+    .poll(
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const next = await media.screenshot();
+        const same = identicalPng(previous, next);
+        previous = next;
+        return same;
+      },
+      { timeout: 15_000, message: 'the painted surface stops changing' },
+    )
+    .toBe(true);
+
+  // Re-assert the state after the wait, so a stable WRONG frame cannot pass.
+  const final = await media.evaluate((node) => {
+    const element = node as unknown as MediaState;
+    return { readyState: element.readyState, seeking: element.seeking, currentTime: element.currentTime };
+  });
+  expect(final.seeking, 'still not seeking when photographed').toBe(false);
+  expect(Math.abs(final.currentTime - seconds)).toBeLessThan(0.25);
 }
 
 async function openFixture(page: Page, query: string, fileName: string) {
@@ -98,6 +179,10 @@ test('a real clip decodes, seeks to the occurrence, and paints that frame', asyn
   expect(state.paused, 'the clip waits at the hit instead of playing').toBe(true);
   await expect(video).not.toHaveAttribute('autoplay', /[\s\S]/);
   await expect(page.getByText('Frame at 0:07')).toBeVisible();
+
+  // Settled on the seeked frame before anything is photographed. This runs
+  // before the pixel assertions below and before every screenshot.
+  await settledAt(video, VIDEO_OFFSET);
 
   // The sealed frame really is an image in this browser, not just a valid src.
   const posterDecoded = await video.evaluate(async (node) => {
@@ -203,9 +288,10 @@ test('a real clip decodes, seeks to the occurrence, and paints that frame', asyn
   expect(geometric!.fill, 'the blue region is a filled rectangle').toBeGreaterThan(0.98);
   expect(geometric!.longestRun, 'one unbroken blue run across the middle').toBeGreaterThan(30);
 
-  // The painted pixels, as an artifact to look at rather than a claim about them.
-  await video.screenshot({ path: `${OUT}/04-decoded-frame-7.5s.png` });
-  await page.screenshot({ path: `${OUT}/01-video-at-7.5s.png` });
+  // The painted pixels, as an artifact to look at rather than a claim about
+  // them. Both are taken after the settle gate above.
+  await video.screenshot({ path: `${OUT}/decoded-frame.png` });
+  await page.screenshot({ path: `${OUT}/video-occurrence.png` });
 
   // Contrast, measured the same way at 2s inside the first scene, so the numbers
   // above are shown to discriminate rather than to match a constant.
@@ -253,21 +339,41 @@ test('real audio reports its own duration and only plays on request', async ({ p
     'the click actually started playback',
   ).toBe(false);
 
-  await page.screenshot({ path: `${OUT}/02-audio-playing.png` });
+  // Deliberately NOT the byte-stability gate used for the video. This is playing
+  // audio, so its control bar clock advances and the surface never settles; asking
+  // it to be stable would either hang or fake a pause. What proves it is real is
+  // the transport state and the clock moving, both read back below.
+  await expect
+    .poll(() => seekNow(audio))
+    .toBeGreaterThanOrEqual(0.3);
+  const playing = await audio.evaluate((node) => {
+    const element = node as unknown as MediaState;
+    return { paused: element.paused, currentTime: element.currentTime, readyState: element.readyState };
+  });
+  expect(playing.paused, 'still playing when photographed').toBe(false);
+
+  await page.screenshot({ path: `${OUT}/audio-user-playback.png` });
   expect(errors).toEqual([]);
 });
 
 /**
- * The configured native window is 720x460. With a preview open the sheet becomes
- * two stacked regions, so this proves the media controls are on screen, hit
- * testable at their own centres, and inside the window.
+ * A COMPACT BROWSER viewport of 720x460, the size the desktop window is
+ * configured to, laid out by the browser rather than by the OS. No native window
+ * is rendered here and no native chrome is proven.
+ *
+ * With a preview open the sheet becomes two stacked regions, so this proves the
+ * media controls are on screen, hit testable at their own centres, and inside the
+ * viewport. At this height the results strip is deliberately not rendered: a
+ * 14px sliver of thumbnails is not a usable result. The position indicator and
+ * the step buttons still move through results.
  */
-test('the media preview fits the native 720x460 window', async ({ page }) => {
+test('the media preview fits the compact 720x460 browser viewport', async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 460 });
   const field = await openFixture(page, 'sunset', 'sunset-clip.mov');
   const video = page.locator('video.preview-video');
   await expect(video).toBeVisible();
   await decoded(video);
+  await settledAt(video, VIDEO_OFFSET);
 
   const viewport = page.viewportSize();
   const box = await video.boundingBox();
@@ -311,7 +417,7 @@ test('the media preview fits the native 720x460 window', async ({ page }) => {
   // The Backpack stays reachable below the sheet: the preview pushed nothing out.
   await expect(page.getByRole('button', { name: 'Backpack' })).toBeVisible();
 
-  await page.screenshot({ path: `${OUT}/03-native-720x460-preview.png` });
+  await page.screenshot({ path: `${OUT}/compact-720x460.png` });
   await field.press('Escape');
   await expect(page.getByRole('complementary', { name: /preview/i })).toBeHidden();
 });

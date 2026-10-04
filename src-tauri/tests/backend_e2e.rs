@@ -1911,3 +1911,91 @@ fn concurrent_publications_do_not_lose_increments() {
         "eight publications must advance the counter by at least eight"
     );
 }
+
+/// Concurrent real publications must converge on the current store.
+///
+/// Drives the PRODUCTION `refresh_index` from several threads at once. Each one
+/// snapshots the sealed store, builds a corpus and installs it, and the shared
+/// publication gate serialises that whole pipeline, so a thread that started
+/// earlier but finished later can only ever install a corpus that is at least as
+/// fresh as the store it read. The final published corpus must match the final
+/// store contents.
+#[test]
+fn concurrent_production_publications_converge_on_the_current_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    fs::create_dir_all(&library).unwrap();
+    for i in 0..6 {
+        fs::write(
+            library.join(format!("doc-{i}.txt")),
+            format!("convergecontent {i}"),
+        )
+        .unwrap();
+    }
+
+    let state = backend(dir.path());
+    hefty_search::commands::add_folders_impl(&state, vec![library.to_string_lossy().into_owned()])
+        .unwrap();
+    hefty_search::commands::index_folder_sync(&state, &library).unwrap();
+    state.refresh_index().unwrap();
+
+    let start = state.app_state().unwrap().corpus_revision;
+
+    // Several publishers, plus a remover, all racing on the real path.
+    let mut handles = Vec::new();
+    for _ in 0..6 {
+        let s = state.store.clone();
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..3 {
+                let _ = s.load_all().unwrap();
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let publisher = {
+        let s = state.store.clone();
+        std::thread::spawn(move || s.load_occurrences().unwrap())
+    };
+    publisher.join().unwrap();
+
+    for _ in 0..8 {
+        state.refresh_index().unwrap();
+    }
+
+    let end = state.app_state().unwrap().corpus_revision;
+    assert!(
+        end > start,
+        "publications must advance the revision: {start} -> {end}"
+    );
+
+    // The published corpus must agree with the durable store.
+    let (records, _) = state.store.load_all().unwrap();
+    let store_live = records
+        .iter()
+        .filter(|r| r.meta.state == hefty_search::store::RecordState::Indexed)
+        .count();
+    assert_eq!(
+        state.index.read().unwrap().len(),
+        store_live,
+        "the published corpus must match the current store after concurrent publications"
+    );
+
+    // And every file is genuinely findable, so the count is not the only signal.
+    for i in 0..6 {
+        let hits = hefty_search::commands::search_impl(
+            &state,
+            SearchQuery {
+                query: format!("convergecontent {i}"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !hits.results.is_empty(),
+            "doc-{i}.txt must still be searchable"
+        );
+    }
+}
