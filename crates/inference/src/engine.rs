@@ -45,7 +45,7 @@ const SIGLIP_TEXT_MAX_TOKENS: usize = 64;
 /// files therefore surface as explicit errors from `load` and `prepare_models`, which do read every
 /// byte, rather than as a poll result.
 const NOT_LOADED_MESSAGE: &str =
-    "Models are not loaded. Prepare models to verify the cache and activate inference.";
+    "Models are not loaded. Prepare models (prepare_models) to verify the cache and activate inference.";
 
 /// Lazily constructed model objects.
 ///

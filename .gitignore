@@ -6,6 +6,9 @@ target/
 .local/
 .venv/
 models/
+!crates/inference/models/
+crates/inference/models/*
+!crates/inference/models/manifest.json
 !scripts/models/
 reference-app/
 docs/references/

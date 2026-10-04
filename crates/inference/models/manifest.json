@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "https://huggingface.co",
+  "visual": {
+    "id": "siglip2-so400m-patch16-256",
+    "baseModel": "google/siglip2-so400m-patch16-256",
+    "repository": "onnx-community/siglip2-so400m-patch16-256-ONNX",
+    "revision": "7881d8f282cbd7cdeac1aca6bed493a36d58e713",
+    "license": "Apache-2.0",
+    "licenseUrl": "https://huggingface.co/google/siglip2-so400m-patch16-256",
+    "embeddingDim": 1152,
+    "maxSequenceLength": 64,
+    "queryPrefix": "",
+    "directory": "siglip2-so400m-patch16-256",
+    "image": {
+      "width": 256,
+      "height": 256,
+      "resample": "bilinear",
+      "rescaleFactor": 0.00392156862745098,
+      "mean": [0.5, 0.5, 0.5],
+      "std": [0.5, 0.5, 0.5],
+      "maxInputPixels": 50000000
+    },
+    "files": [
+      {
+        "path": "vision_model.onnx",
+        "url": "https://huggingface.co/onnx-community/siglip2-so400m-patch16-256-ONNX/resolve/7881d8f282cbd7cdeac1aca6bed493a36d58e713/onnx/vision_model.onnx",
+        "sha256": "2415065fbb48adfbc675ce65d8ed8eec057a8317fcdb2144032e84f645e59709",
+        "bytes": 1712134973
+      },
+      {
+        "path": "text_model.onnx",
+        "url": "https://huggingface.co/onnx-community/siglip2-so400m-patch16-256-ONNX/resolve/7881d8f282cbd7cdeac1aca6bed493a36d58e713/onnx/text_model.onnx",
+        "sha256": "1be6a35f94aa0d1aa15024569ccb7637c7157809624922e50e22d746d43745a5",
+        "bytes": 599026
+      },
+      {
+        "path": "text_model.onnx_data",
+        "url": "https://huggingface.co/onnx-community/siglip2-so400m-patch16-256-ONNX/resolve/7881d8f282cbd7cdeac1aca6bed493a36d58e713/onnx/text_model.onnx_data",
+        "sha256": "63d8d7143941701e6582bcbdb2385bcad49e825c58aafa0e28dcf828c6121e53",
+        "bytes": 2831131584
+      },
+      {
+        "path": "tokenizer.json",
+        "url": "https://huggingface.co/onnx-community/siglip2-so400m-patch16-256-ONNX/resolve/7881d8f282cbd7cdeac1aca6bed493a36d58e713/tokenizer.json",
+        "sha256": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+        "bytes": 34363039
+      }
+    ]
+  },
+  "text": {
+    "id": "snowflake-arctic-embed-m-v1.5",
+    "baseModel": "Snowflake/snowflake-arctic-embed-m-v1.5",
+    "repository": "Snowflake/snowflake-arctic-embed-m-v1.5",
+    "revision": "e58a8f756156a1293d763f17e3aae643474e9b8a",
+    "license": "Apache-2.0",
+    "licenseUrl": "https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v1.5",
+    "embeddingDim": 768,
+    "maxSequenceLength": 512,
+    "queryPrefix": "Represent this sentence for searching relevant passages: ",
+    "directory": "snowflake-arctic-embed-m-v1.5",
+    "files": [
+      {
+        "path": "model.onnx",
+        "url": "https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v1.5/resolve/e58a8f756156a1293d763f17e3aae643474e9b8a/onnx/model.onnx",
+        "sha256": "bc6f7662487a0796e6f86229c8e5c3ab2f7059e08e0bb2f524125273f72171c4",
+        "bytes": 435939137
+      },
+      {
+        "path": "tokenizer.json",
+        "url": "https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v1.5/resolve/e58a8f756156a1293d763f17e3aae643474e9b8a/tokenizer.json",
+        "sha256": "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+        "bytes": 711649
+      }
+    ]
+  }
+}

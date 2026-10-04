@@ -4,6 +4,11 @@ Date: 2026-10-04.
 
 ## Current execution
 
+The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
+The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
+Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.
+Follow-up implementation remains on PR #1, and every full-app gate below remains open.
+
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
