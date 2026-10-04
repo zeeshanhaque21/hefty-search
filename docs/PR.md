@@ -50,7 +50,8 @@ Those narrow results and remaining watcher/privacy/native limits are recorded in
 Exact fb64017 [Ubuntu frontend/helper CI passes](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37222307084), including the new Native script logic tests step.
 The fresh-context Space Bunny baseline critic passed ce25a12 and identified six initial model soft skips; the coordinator then passed all seven real_models cases against selected cache with zero skips.
 Persistent Backpack proceeds separately in [PR #11](https://github.com/zeeshanhaque21/hefty-search/pull/11), tracked by issue #10.
-Coordinator current watcher source now passes three privacy/reopen/in-flight representatives and 17 watcher, 165 library, 25 indexing, six namespace and eight action cases; fresh-context review is active.
+Coordinator's non-aliased temporary-root run passed three privacy/reopen/in-flight representatives and 17 watcher, 165 library, 25 indexing, six namespace and eight action cases.
+That topology-specific run does not cover the subsequently reproduced alias failures below.
 Historical native-artifact startup exposed no accessible window, so GUI search/rendering remain unverified; launch/fallback repairs proceed in [PR #13](https://github.com/zeeshanhaque21/hefty-search/pull/13), tracked by issue #12.
 Fresh-context watcher review returned FAIL under aliased temporary-root topology; coordinator paired production tests reproduce the private-data exclusion and reopen failures.
 The watcher merge is held until repair and fresh re-review; the earlier seventeen-pass run covers only its stated non-aliased topology.

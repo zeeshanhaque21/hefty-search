@@ -4,6 +4,9 @@ Date: 2026-10-04.
 
 ## Current execution
 
+Current watcher verdict: FAIL on alias topology, reproduced by both critic and coordinator; PR #1 must not merge until repair and re-review.
+Space Bunny is repairing that slice while persistent Backpack and native launch fallback continue independently in PRs #11 and #13.
+
 The tested development baseline has merged into main through PR #9 at 896dc9d607cf2d431d5940ea93e9f85aa8f19687.
 PR #1 now carries follow-up implementation rather than blocking baseline delivery.
 Coordinator current-source watcher checks pass the representative real disk edit and eleven-test suite, and actual runtime network-denied cached inference passes one real test.
