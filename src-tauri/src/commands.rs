@@ -18,7 +18,7 @@ use crate::model::{
 use crate::state::AppState as Backend;
 use crate::store::{RecordState, StoredRecordLite};
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 /// Combined state type used in command signatures.
 type S<'a> = State<'a, Backend>;
@@ -35,8 +35,14 @@ pub fn get_state(state: S<'_>) -> Result<AppState> {
 /// re-validated by every later operation, so a renderer cannot introduce a root
 /// that was never picked.
 #[tauri::command]
-pub fn add_folders(state: S<'_>, paths: Vec<String>) -> Result<AppState> {
-    add_folders_impl(&state, paths)
+pub fn add_folders(app: AppHandle, state: S<'_>, paths: Vec<String>) -> Result<AppState> {
+    let result = add_folders_impl(&state, paths)?;
+    // Keep live watches in step with the selection. `AppHandle` is injected by
+    // Tauri, so the IPC contract the frontend sees is unchanged.
+    if let Some(w) = app.try_state::<crate::watcher::WatchController>() {
+        w.sync_to_selected_roots();
+    }
+    Ok(result)
 }
 
 /// Implementation behind `add_folders`, callable without a Tauri `State`.
@@ -66,7 +72,12 @@ pub fn add_folders_impl(state: &Backend, paths: Vec<String>) -> Result<AppState>
 
 /// Remove a folder from the index. Original files are never deleted.
 #[tauri::command]
-pub fn remove_folder(state: S<'_>, folder_id: String) -> Result<AppState> {
+pub fn remove_folder(app: AppHandle, state: S<'_>, folder_id: String) -> Result<AppState> {
+    // Revoke the watch FIRST, so a notification already queued for this folder
+    // cannot re-index it while the removal is still in progress.
+    if let Some(w) = app.try_state::<crate::watcher::WatchController>() {
+        w.unwatch(&folder_id);
+    }
     remove_folder_impl(&state, folder_id)
 }
 
@@ -76,6 +87,7 @@ pub fn remove_folder_impl(state: &Backend, folder_id: String) -> Result<AppState
     state.refresh_index()?;
     state.app_state()
 }
+
 
 /// Hybrid search.
 #[tauri::command]

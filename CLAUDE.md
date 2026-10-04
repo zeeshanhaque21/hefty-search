@@ -17,3 +17,7 @@ Bound protocol admission before spawning workers; a permit acquired inside a new
 Treat viewport geometry and paint visibility separately: unchanged bounds can still be obscured by overlays, and getBoundingClientRect alone can describe hidden details content.
 Do not compare synthetic digest fixtures to real model pins, and keep cache-dependent verification explicitly opt-in while preserving loud failure when selected without its cache.
 Map Cargo result counts to named targets or rerun each target separately; do not infer target names from result-line order or reuse an earlier target's count in a new total.
+A regression must use the actual shared production path it claims to protect; a test-local copied closure can stay green after the real guard is removed.
+Confirm that removing the relevant production behavior makes its regression fail, and state separately any ordering property established only by source inspection.
+Do not commit machine-specific ORT cache paths in global Cargo configuration; scope an explicitly selected runtime location to the native build subprocess.
+Validate inherited build configuration as well as explicit flags, and reject unsupported target options rather than silently building the host.

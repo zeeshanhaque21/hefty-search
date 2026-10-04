@@ -48,8 +48,9 @@ Publication revisions are not filesystem watchers or persisted clocks.
 The developer-local global override is removed; the current-source app builds using an explicit existing runtime cache input.
 The copied publication regression is replaced by the actual shared pipeline; its guard-removal falsifier passes, while before-load acquisition is source-inspected rather than dynamically forced.
 Automatic watchers, native runtime acceptance, and required independent reviews remain open.
+Selected-library OS watchers and actual network-denied inference validation are [active disjoint slices](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/055-pinned-pr-images-and-next-native-gates.md), not inherited passing gates.
 
-Exact f61caf9 [frontend CI passes](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37217853124), superseding the historical 0376dc9 regression failure.
+Exact abbe816 [frontend CI passes](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37219702402), including the committed evidence checkpoint and superseding the historical 0376dc9 failure.
 That workflow does not validate native packaging, ongoing publication-ordering work, or independent acceptance.
 Later checkpoints must be judged by their own workflow result.
 

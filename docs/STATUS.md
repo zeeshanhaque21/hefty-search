@@ -11,8 +11,9 @@ Coordinator media helper, browser playback, and production-wrapper transport gat
 Coordinator bounded dispatch, corpus publication/idle refresh, cheap readiness, and 29 native wrapper gates now pass.
 The native link failure is repaired with build-local runtime selection, and an unsigned ARM64 artifact passes structural checks.
 Coordinator production-path guard regression, current-source unsigned app build, helper validation, and settled browser evidence now pass.
+Disjoint native selected-library watcher and network-denied inference validation slices are active.
 Fresh required Muse digest/readiness review of f61caf9 again returned a rate-limit error with no verdict or reset time; see docs/reviews/005-digest-readiness-review.md.
-Exact f61caf9 frontend CI now passes, superseding the failed earlier 0376dc9 snapshot; this is not a native build or independent acceptance verdict.
+Exact abbe816 frontend CI passes, including the evidence checkpoint; this is not a native runtime or independent acceptance verdict.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -43,6 +44,9 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Corpus publication freshness | Coordinator shared production gate, state wrapper, and idle UI pass; before-load placement source-inspected; no watchers | Coordinator / blocked Muse |
 | Readiness polling | Coordinator 59 ordinary tests and seven explicit ignores pass; truthful status no longer verifies cache; load integrity retained | Coordinator / blocked Muse |
 | Native packaging | Coordinator current-source unsigned ARM64 app builds; 21 structure, 24 checker, and 22 helper cases pass; never launched | Coordinator / blocked Muse |
+| Automatic selected-library watchers | Real OS-event indexing/search, revocation, queue bounds, and lifecycle implementation active; no acceptance yet | Space Bunny backend |
+| Offline runtime inference | Actual sandbox-denied control and selected real embedding verification active; Cargo offline alone is not runtime proof | Space Bunny inference |
+| Portable helper CI | Adding cheap refusal/selection checks to Ubuntu frontend workflow; no new remote result yet | Space Bunny helper tests |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -113,6 +117,9 @@ The ordering owner's test copied its gated algorithm instead of exercising the a
 The shared production helper and corrected guard-removal falsifier now pass coordinator checks, with the before-load dynamic-test limitation explicit in docs/verification/053-coordinator-production-publication-and-native-build.md.
 The current-source unsigned app also builds with explicit local runtime selection and passes 21 structural checks.
 All four regenerated browser captures are visually inspected, and coordinator 228-unit/twelve-browser gates pass in docs/verification/054-coordinator-settled-browser-evidence.md.
+The three pinned PR images render in the logged-in browser, while the native console remains locked.
+The next native watcher and actual network-denial assignments are recorded in docs/verification/055-pinned-pr-images-and-next-native-gates.md.
+The evidence checkpoint's exact frontend CI result and disjoint portable helper-test assignment are in docs/verification/056-evidence-checkpoint-ci-and-helper-gate-assignment.md.
 
 ## Backend handoff
 

@@ -443,7 +443,7 @@ pub fn spawn_scan(
     }
 }
 
-fn run_scan(
+pub(crate) fn run_scan(
     store: &Store,
     inference: &InferenceBridge,
     media: &crate::media::MediaBridge,

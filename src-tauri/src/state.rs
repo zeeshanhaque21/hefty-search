@@ -16,7 +16,7 @@ use crate::search::SearchIndex;
 use crate::store::{QuarantineEntry, Store};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Persisted, non-sensitive preferences. Kept in a small JSON file next to the
@@ -107,8 +107,9 @@ pub struct AppState {
     /// Quarantined rows awaiting a rebuild action.
     pub quarantine: Mutex<Vec<QuarantineEntry>>,
     /// User-facing error lines. Plain strings, because that is what the UI
-    /// renders; each line already carries its remediation.
-    pub errors: Mutex<Vec<String>>,
+    /// renders; each line already carries its remediation. Shared so a background
+    /// component can report without owning the whole `AppState`.
+    pub errors: Arc<Mutex<Vec<String>>>,
     settings_path: PathBuf,
     /// Active scan, if any.
     pub scan: Mutex<Option<crate::indexer::ScanHandle>>,
@@ -138,6 +139,67 @@ pub struct AppState {
     /// and release the connection BEFORE taking this gate, so no SQL connection
     /// or transaction is ever held across it and the two locks cannot deadlock.
     publication: Arc<Mutex<()>>,
+}
+
+/// The shared handles a background component needs to index and publish.
+///
+/// This exists so a component such as the filesystem watcher can do real work
+/// without holding the whole `AppState`. It is Clone and consists only of `Arc`
+/// fields, so the watcher and `AppState` refer to the SAME state without either
+/// owning the other. There is no reference cycle to keep `AppState` alive.
+#[derive(Clone)]
+pub struct ScanContext {
+    pub store: Arc<Store>,
+    pub index: Arc<RwLock<SearchIndex>>,
+    pub revision: Arc<AtomicU64>,
+    pub publication: Arc<Mutex<()>>,
+    pub inference: Arc<InferenceBridge>,
+    pub media: Arc<crate::media::MediaBridge>,
+    pub errors: Arc<Mutex<Vec<String>>>,
+    /// Whether semantic retrieval is usable, captured per scan.
+    pub with_vectors: bool,
+}
+
+impl ScanContext {
+    /// Rescan ONE already-authorized root synchronously, then publish.
+    ///
+    /// This is the seam the filesystem watcher drives. It reuses the existing
+    /// `run_scan` worker and the same shared publication pipeline, so there is no
+    /// second extractor, no second publisher and no duplicated scanning logic.
+    /// `run_scan` reconciles deletions for this root only, because
+    /// `mark_missing_in_folder` is scoped to it.
+    pub fn scan_root_and_publish(&self, root: &std::path::Path) -> Result<usize> {
+        // Canonicalise before anything reads content, so an event naming a
+        // symlinked spelling still scans the one real root.
+        let canonical = crate::paths::canonicalize(root)?;
+        crate::indexer::run_scan(
+            &self.store,
+            &self.inference,
+            &self.media,
+            &canonical,
+            &Arc::new(crate::indexer::Progress::default()),
+            &crate::indexer::IndexOptions {
+                with_vectors: self.with_vectors,
+            },
+            &AtomicBool::new(false),
+        );
+        // Publish through the SAME helper the foreground and background paths
+        // use, so watcher-driven publication has identical ordering guarantees.
+        let outcome = publish_store_corpus(
+            &self.store,
+            &self.index,
+            &self.revision,
+            &self.publication,
+            crate::search::SearchIndex::build_with_media,
+        )?;
+        if !outcome.occ_problems.is_empty() {
+            self.errors
+                .lock()
+                .expect("errors lock")
+                .extend(outcome.occ_problems);
+        }
+        Ok(outcome.n_records)
+    }
 }
 
 impl AppState {
@@ -183,7 +245,7 @@ impl AppState {
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
             quarantine: Mutex::new(quarantine),
-            errors: Mutex::new(Vec::new()),
+            errors: Arc::new(Mutex::new(Vec::new())),
             settings_path: index_dir.join("settings.json"),
             scan: Mutex::new(None),
             model_root: model_root.clone(),
@@ -226,7 +288,7 @@ impl AppState {
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
             quarantine: Mutex::new(quarantine),
-            errors: Mutex::new(Vec::new()),
+            errors: Arc::new(Mutex::new(Vec::new())),
             settings_path: index_dir.join("settings.json"),
             scan: Mutex::new(None),
             media: Arc::new(crate::media::MediaBridge::new(
@@ -446,6 +508,21 @@ impl AppState {
     /// and semantic search could never bootstrap.
     pub fn inference_ready(&self) -> bool {
         self.inference.status().ready
+    }
+
+    /// The shared handles a background component needs.
+    #[must_use]
+    pub fn scan_context(&self) -> ScanContext {
+        ScanContext {
+            store: self.store.clone(),
+            index: self.index.clone(),
+            revision: self.corpus_revision.clone(),
+            publication: self.publication.clone(),
+            inference: self.inference.clone(),
+            media: self.media.clone(),
+            errors: self.errors.clone(),
+            with_vectors: self.inference_ready(),
+        }
     }
 
     /// Whether semantic retrieval is currently usable end to end.
