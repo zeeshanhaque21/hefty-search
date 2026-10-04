@@ -7,7 +7,9 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport and downloader reviews are rate-limited, with no verdict or reset time available.
-Disjoint Space Bunny visual-panel, media-extraction, and native namespace correction builds continue.
+Disjoint Space Bunny visual-panel and media-extraction builds continue.
+Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
+The backend builder is investigating a source-level Unicode snippet-offset hypothesis through a real indexing reproduction.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
 All nine original UI correctness findings now have fresh independent acceptance.
 The final folder-scope repair passed coordinator-run development checks with 151 tests and independent Muse scope review.
@@ -23,9 +25,9 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
-| Tauri backend and encrypted index | 158 unit, 13 integration and real OCR/visual retrieval reported; independent review rate-limited | Muse backend critic |
+| Tauri backend and encrypted index | Coordinator: 158 unit + 13 integration green; Unicode snippet investigation active; Muse blocked | Space Bunny / Coordinator |
 | Portable local inference and verified model setup | Independent core PASS; download hardening green in builder checks; fresh critic rate-limited | Muse download critic |
-| Integration and native macOS validation | 14 production-wrapper tests reported; namespace correction active; app validation pending | Space Bunny / Coordinator |
+| Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Real local ASR and timestamped frame slice active; backend integration later | Space Bunny media |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
@@ -36,6 +38,9 @@ Real semantic indexing/search has passed in builder execution, but independent b
 No visual parity or Windows runtime pass is claimed.
 The native inspection preflight found the macOS console locked; details and the user-unlock requirement are in docs/verification/013-desktop-inspection-preflight.md.
 Review capacity and the namespace correction assignment are recorded in docs/verification/016-review-capacity-blocker.md.
+The namespace correction handoff passed builder checks without accessing personal/reference state; evidence and remaining built-app gates are in docs/verification/017-native-namespace-handoff.md.
+The coordinator then passed the representative indexing sample, 158 library tests, thirteen integration tests, six namespace tests, and fourteen production-wrapper transport tests.
+Exact commands, isolation paths, and the subsequent unverified Unicode hypothesis are recorded in docs/verification/018-coordinator-backend-checks.md.
 
 ## Backend handoff
 

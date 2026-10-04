@@ -10,8 +10,6 @@
 //! `com.heftysearch.app` identity, because doing so would read, overwrite, or
 //! decrypt someone else's index.
 
-use std::path::Path;
-
 /// The one approved identifier. Mirrors `tauri.conf.json`; the drift test below
 /// asserts the two cannot diverge.
 const APPROVED_IDENTIFIER: &str = "com.zeeshanhaque.heftysearch";
@@ -104,7 +102,8 @@ fn keychain_service_is_the_approved_namespace_and_is_unique() {
     let service = declared_keychain_service();
 
     assert_eq!(
-        service, format!("{APPROVED_IDENTIFIER}.index"),
+        service,
+        format!("{APPROVED_IDENTIFIER}.index"),
         "the keychain service must be namespaced to this app, so it can never collide with or \
          read another application's stored index key"
     );
@@ -115,7 +114,9 @@ fn keychain_service_is_the_approved_namespace_and_is_unique() {
     // The data directory and the keychain entry must not be the same string, so
     // a future rename cannot make one silently stand in for the other.
     assert_ne!(
-        hefty_search::default_index_dir().file_name().and_then(|n| n.to_str()),
+        hefty_search::default_index_dir()
+            .file_name()
+            .and_then(|n| n.to_str()),
         Some(service.as_str()),
         "the storage directory name and the keychain service must stay distinct"
     );
@@ -126,8 +127,12 @@ fn no_reference_application_namespace_leaks_into_any_our_storage_name() {
     let names = [
         configured_identifier(),
         hefty_search::APP_IDENTIFIER.to_string(),
-        hefty_search::default_index_dir().to_string_lossy().into_owned(),
-        hefty_search::default_model_root().to_string_lossy().into_owned(),
+        hefty_search::default_index_dir()
+            .to_string_lossy()
+            .into_owned(),
+        hefty_search::default_model_root()
+            .to_string_lossy()
+            .into_owned(),
         declared_keychain_service(),
     ];
     for name in &names {

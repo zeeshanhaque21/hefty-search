@@ -36,6 +36,8 @@ Fresh [independent inference review](https://github.com/zeeshanhaque21/hefty-sea
 Code-level HTTPS host/redirect hardening now passes builder checks, including a real small download, with fresh independent review pending.
 The backend builder now reports [154 unit tests, 13 integration tests, real Vision OCR retrieval, and real visual indexing/search](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/012-backend-real-indexing.md).
 The atomic partial-settings repair and 14 production-wrapper transport tests now pass builder checks; independent backend acceptance and a launched native app are still required.
+The coordinator subsequently passed [158 backend library tests, thirteen integration tests, six namespace tests, and fourteen production-wrapper transport tests](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/018-coordinator-backend-checks.md).
+Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 
 ## Explicit limits
