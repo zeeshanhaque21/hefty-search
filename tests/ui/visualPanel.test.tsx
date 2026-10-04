@@ -164,7 +164,15 @@ describe('panel resting state matches the reference frames', () => {
     expect(sheet.contains(screen.getByText(/⌥Space preview/))).toBe(true);
     expect(sheet.open).toBe(false);
 
+    // One level further down, because at the configured native window height the
+    // filter row has to leave room for the results. A native disclosure, not a
+    // field hidden from the accessibility tree.
+    const meta = document.querySelector('.filter-meta') as HTMLDetailsElement;
+    expect(meta).not.toBeNull();
+    expect(meta.open).toBe(false);
+
     await user.click(screen.getByRole('button', { name: 'Show filters' }));
+    await user.click(screen.getByText(/count, status and shortcuts/i));
     expect(screen.getByText(/^\d+ matches?/)).toBeVisible();
     expect(screen.getByText(/indexing .+ · models .+/i)).toBeVisible();
     expect(screen.getByText(/⌥Space preview/)).toBeVisible();

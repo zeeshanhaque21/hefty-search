@@ -135,14 +135,33 @@ pub fn get_preview(state: S<'_>, result_id: String) -> Result<PreviewPayload> {
 pub fn get_preview_impl(state: &Backend, result_id: String) -> Result<PreviewPayload> {
     let record = load_record(state, &result_id)?;
     let path = resolve(state, &record)?;
+    let occurrence_ts = occurrence_start(state, &result_id);
 
     // Only photos get an inline thumbnail; the payload is bounded and base64
     // data-URL scoped to this one record, never an arbitrary path.
-    let local_url = if record.meta.kind == MediaKind::Photo {
+    let mut local_url = if record.meta.kind == MediaKind::Photo {
         crate::extract::image::thumbnail_data_url(&path).unwrap_or(None)
     } else {
         None
     };
+    // Audio and video get a playable source URL instead of an inline image. It
+    // is an opaque scheme plus the already-opaque result id, so no filesystem
+    // path appears in the URL or in any log line derived from it. The protocol
+    // handler re-checks that the id still resolves to an indexed file inside a
+    // selected root before it reads a single byte.
+    if matches!(record.meta.kind, MediaKind::Audio | MediaKind::Video) {
+        local_url = Some(crate::media::media_url(&result_id));
+    }
+
+    // A frame occurrence already carries its sealed, bounded JPEG. It is
+    // re-encoded at read time into a data URL; the bytes are never re-decoded
+    // from the source video and no ASR runs again for a preview.
+    let mut thumbnail_url = None;
+    if occurrence_ts.is_some() {
+        if let Some(thumb) = occurrence_thumbnail_data_url(state, &result_id) {
+            thumbnail_url = Some(thumb);
+        }
+    }
 
     let (text, text_kind, truncated) = if record.secret.text.trim().is_empty() {
         (None, Some(PreviewTextKind::None), false)
@@ -191,12 +210,14 @@ pub fn get_preview_impl(state: &Backend, result_id: String) -> Result<PreviewPay
         mime_type: Some(crate::search::mime_for(&record.secret.extension).to_string()),
         size_bytes: Some(record.meta.size_bytes),
         modified_at: Some(iso8601(record.meta.modified_unix)),
-        created_at: record.secret.timestamp_seconds.map(|t| iso8601(t as i64)),
+        created_at: created_at_for(&record),
+        timestamp_seconds: occurrence_ts,
         width: record.secret.width,
         height: record.secret.height,
         text,
         text_kind,
         local_url,
+        thumbnail_url,
         truncated: Some(truncated),
         details: Some(details),
     })
@@ -478,14 +499,19 @@ fn load_record(state: &Backend, id: &str) -> Result<Record> {
         return Ok(r.clone());
     }
 
-    let Some((record_id, ordinal)) = split_occurrence_id(id) else { return Err(not_found()) };
+    let Some((record_id, ordinal)) = split_occurrence_id(id) else {
+        return Err(not_found());
+    };
     // The occurrence must exist and must belong to the named record. This is the
     // trusted owner relationship; nothing in the id selects a path.
     if !store_owns_occurrence(state, &record_id, ordinal)? {
         return Err(not_found());
     }
     // And the record itself must still be indexed, not quarantined or missing.
-    records.into_iter().find(|r| r.id == record_id).ok_or_else(not_found)
+    records
+        .into_iter()
+        .find(|r| r.id == record_id)
+        .ok_or_else(not_found)
 }
 
 /// Split `{recordId}#{ordinal}` into its parts, rejecting anything malformed.
@@ -526,6 +552,44 @@ fn occurrence_start(state: &Backend, id: &str) -> Option<f64> {
 fn resolve(state: &Backend, record: &Record) -> Result<PathBuf> {
     let roots = state.roots()?;
     actions::resolve_indexed(&record.secret.path, &roots)
+}
+
+/// A real creation date, or `None` when the record has no valid basis for one.
+///
+/// For audio and video, `timestamp_seconds` holds the media DURATION in seconds,
+/// not a creation time. Formatting it as a date produced a 1970 timestamp for
+/// every clip, so those kinds report no creation date rather than an invented
+/// one. Documents and photos keep their existing behaviour.
+fn created_at_for(record: &Record) -> Option<String> {
+    if matches!(record.meta.kind, MediaKind::Audio | MediaKind::Video) {
+        return None;
+    }
+    record.secret.timestamp_seconds.map(|t| iso8601(t as i64))
+}
+
+/// The sealed frame JPEG for an occurrence, as a bounded data URL.
+fn occurrence_thumbnail_data_url(state: &Backend, result_id: &str) -> Option<String> {
+    use base64::engine::general_purpose::STANDARD as B64;
+    use base64::Engine as _;
+    let (record_id, ordinal) = split_occurrence_id(result_id)?;
+    let (occurrences, _) = state.store.load_occurrences().ok()?;
+    let occ = occurrences
+        .iter()
+        .find(|o| o.record_id == record_id && o.ordinal == ordinal)?;
+    let bytes = occ.secret.thumbnail.as_ref()?;
+    // Bound the payload again at read time. The bytes were bounded when sealed,
+    // but this is the edge that reaches the renderer, so the ceiling is enforced
+    // where it matters rather than trusted from storage.
+    if bytes.is_empty() || bytes.len() > crate::extract::image::THUMB_MAX_BYTES {
+        return None;
+    }
+    Some(format!("data:image/jpeg;base64,{}", B64.encode(bytes)))
+}
+
+/// The same occurrence-id parser the actions use, exposed so the media protocol
+/// resolves an id through the identical rules instead of re-implementing them.
+pub(crate) fn split_occurrence_id_for_protocol(id: &str) -> Option<(String, u32)> {
+    split_occurrence_id(id)
 }
 
 fn start_scan(state: &Backend) -> Result<()> {

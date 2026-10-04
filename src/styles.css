@@ -246,74 +246,6 @@ button {
   * The 681 / 52 / 104 / 8 desktop geometry is untouched; this only applies
   * below 560px of height.
   */
-@media (max-height: 560px) {
-  .app {
-    /*
-     * The synthetic-data banner is fixed to the top of the viewport. Reserve
-     * its height only when it is actually rendered, which is the fixture mode,
-     * so the pill never slides under an honest label in the browser and the
-     * native branch, which has no banner, keeps every pixel.
-     */
-    padding: 8px 16px 8px;
-    gap: 8px;
-  }
-
-  body.is-fixture .app {
-    padding-top: 58px;
-  }
-
-  .stack {
-    gap: 8px;
-    max-height: calc(100vh - 16px);
-  }
-
-  body.is-fixture .stack {
-    max-height: calc(100vh - 66px);
-  }
-
-  .pill,
-  .filter-sheet,
-  .scope-alerts,
-  .panel-tail,
-  .notice {
-    flex: none;
-  }
-
-  /*
-   * The sheet takes the leftover height. `.panel` has to become a flex column
-   * first: as a plain block its `.panel-main` child kept its natural 239px
-   * height and overflowed a 157px parent, which `.glass { overflow: hidden }`
-   * then clipped. That is the difference between a scrollable strip and a
-   * 20px sliver. `.has-preview` is left alone because it is a two column grid.
-   */
-  .panel:not(.has-preview) {
-    display: flex;
-    flex-direction: column;
-    flex: 0 1 auto;
-    min-height: 0;
-  }
-
-  .panel-main {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-
-  .panel-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-  }
-
-  /* A full 104px thumbnail plus its label has to be reachable, not a sliver. */
-  .group-row {
-    padding-bottom: 6px;
-  }
-
-  .filter-detail {
-    padding-bottom: 10px;
-  }
-}
 
 /* The filter row and the notice are popovers over the results, not page flow. */
 /*
@@ -1702,5 +1634,118 @@ button {
 
   .scopes-right {
     margin-left: 0;
+  }
+}
+
+@media (max-height: 560px) {
+  .app {
+    /*
+     * The synthetic-data banner is fixed to the top of the viewport. Reserve
+     * its height only when it is actually rendered, which is the fixture mode,
+     * so the pill never slides under an honest label in the browser and the
+     * native branch, which has no banner, keeps every pixel.
+     */
+    padding: 6px 16px 4px;
+    gap: 8px;
+  }
+
+  /* Banner clearance: the label wraps to two lines at 720px and ends at y 53. */
+  body.is-fixture .app {
+    padding-top: 55px;
+  }
+
+  body.is-fixture .stack {
+    max-height: calc(100vh - 66px);
+  }
+
+  .pill,
+  .filter-sheet,
+  .scope-alerts,
+  .panel-tail,
+  .notice {
+    flex: none;
+  }
+
+  /*
+   * The sheet takes the leftover height. `.panel` has to become a flex column
+   * first: as a plain block its `.panel-main` child kept its natural 239px
+   * height and overflowed a 157px parent, which `.glass { overflow: hidden }`
+   * then clipped. That is the difference between a scrollable strip and a
+   * 20px sliver.
+   *
+   * `.filter-sheet` carries `.panel` too, so it has to be excluded explicitly:
+   * caught by this rule it became a shrinking flex container, was squeezed to
+   * 70px while its content ran to 154px, and the results panel then overlapped
+   * the filter buttons. `.has-preview` is left alone because it is a two column
+   * grid, and the filter row must size to its content, never shrink.
+   */
+  .panel:not(.has-preview):not(.filter-sheet) {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .panel-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  /*
+   * A full 104px thumbnail plus its own file name has to land inside the scroll
+   * port unscrolled, not as a sliver. Measured 5px short before these three.
+   */
+  .group-label {
+    margin-bottom: 6px;
+  }
+
+  .group-row {
+    padding-bottom: 4px;
+  }
+
+  .card-label {
+    margin-top: 5px;
+  }
+
+  /*
+   * Trim the chrome so the first strip row lands fully inside the scroll port
+   * without scrolling. Measured: the label was clipped by about 10px and the
+   * thumbnail by about 18px before these, and fully inside after.
+   *
+   * Only gaps and container padding move. No control gets smaller, no hit
+   * target shrinks, and the desktop 681/52/104/8 geometry is untouched.
+   */
+  .stack {
+    gap: 6px;
+    max-height: calc(100vh - 16px);
+  }
+
+  .scopes {
+    padding: 3px 16px;
+    gap: 4px;
+  }
+
+  .panel-body {
+    padding: 4px 16px 10px;
+  }
+
+  .filter-tools {
+    padding: 0 16px 2px;
+    gap: 6px;
+  }
+
+  .filter-detail {
+    padding-bottom: 0;
+  }
+
+  .filter-meta > summary {
+    padding: 2px 0;
   }
 }

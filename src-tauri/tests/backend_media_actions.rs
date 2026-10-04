@@ -22,7 +22,7 @@ fn write_source(library: &Path, name: &str) -> (PathBuf, Vec<u8>) {
     std::fs::create_dir_all(library).unwrap();
     let path = library.join(name);
     // Small but genuinely playable-shaped bytes; the tests never decode or play it.
-    let body = format!("{}", "hefty-media-fixture-bytes-".repeat(64));
+    let body = "hefty-media-fixture-bytes-".repeat(64);
     std::fs::write(&path, &body).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     (path, bytes)
@@ -60,12 +60,19 @@ fn preview_for_a_timed_occurrence_id_resolves_to_its_source() {
     let (source, bytes) = write_source(&library, "clip.wav");
     let canonical = source.canonicalize().unwrap();
 
-    let state = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
     let rid = hefty_search::store::record_id(&canonical);
     state.store.add_folder("rfolder", &library).unwrap();
     state
         .store
-        .upsert_record(&rid, &audio_record_meta(), &audio_secret(canonical.to_str().unwrap(), 8.76), None, None)
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
         .unwrap();
     state
         .store
@@ -88,7 +95,10 @@ fn preview_for_a_timed_occurrence_id_resolves_to_its_source() {
     let preview = hefty_search::commands::get_preview_impl(&state, occ_id.clone())
         .expect("a timed occurrence id must resolve to its indexed source");
 
-    assert_eq!(preview.name, "clip.wav", "the preview must describe the real source file");
+    assert_eq!(
+        preview.name, "clip.wav",
+        "the preview must describe the real source file"
+    );
     assert_eq!(preview.path, canonical.to_string_lossy());
     assert_eq!(preview.kind, hefty_search::model::MediaKind::Audio);
     assert_eq!(
@@ -96,16 +106,36 @@ fn preview_for_a_timed_occurrence_id_resolves_to_its_source() {
         Some(2.0),
         "the preview must carry the occurrence's own timestamp"
     );
-    let url = preview.local_url.expect("an audio preview must expose a playable source URL");
-    assert!(url.starts_with("hefty-media://"), "expected the media scheme, got {url}");
-    assert!(!url.contains('/'), "the URL must not embed a filesystem path: {url}");
+    let url = preview
+        .local_url
+        .expect("an audio preview must expose a playable source URL");
+    assert!(
+        url.starts_with("hefty-media://media/"),
+        "expected the media scheme, got {url}"
+    );
+    assert!(
+        !url.contains("/library") && !url.contains("clip.wav"),
+        "the URL must not embed a filesystem path or file name: {url}"
+    );
+    assert!(
+        url.ends_with(&occ_id),
+        "the URL must address the same opaque id: {url}"
+    );
 
     // A plain record id must keep working exactly as before.
-    let plain = hefty_search::commands::get_preview_impl(&state, rid.clone()).expect("a plain record id must still resolve");
+    let plain = hefty_search::commands::get_preview_impl(&state, rid.clone())
+        .expect("a plain record id must still resolve");
     assert_eq!(plain.name, "clip.wav");
-    assert_eq!(plain.timestamp_seconds, None, "a whole-file preview has no occurrence timestamp");
+    assert_eq!(
+        plain.timestamp_seconds, None,
+        "a whole-file preview has no occurrence timestamp"
+    );
 
-    assert_eq!(std::fs::read(&source).unwrap(), bytes, "no action may modify the source");
+    assert_eq!(
+        std::fs::read(&source).unwrap(),
+        bytes,
+        "no action may modify the source"
+    );
 }
 
 /// The created-date bug: media DURATION was formatted as a creation date, which
@@ -116,12 +146,19 @@ fn preview_never_reports_a_media_duration_as_a_creation_date() {
     let library = dir.path().join("library");
     let (source, _) = write_source(&library, "clip.wav");
     let canonical = source.canonicalize().unwrap();
-    let state = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
     state.store.add_folder("rfolder", &library).unwrap();
     let rid = hefty_search::store::record_id(&canonical);
     state
         .store
-        .upsert_record(&rid, &audio_record_meta(), &audio_secret(canonical.to_str().unwrap(), 8.76), None, None)
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
         .unwrap();
     state.refresh_index().unwrap();
 
@@ -131,7 +168,10 @@ fn preview_never_reports_a_media_duration_as_a_creation_date() {
         "there is no valid creation-date basis for a media file, so none may be invented"
     );
     // The modification date is real file metadata and must survive.
-    assert!(preview.modified_at.is_some(), "the real modification date is still reported");
+    assert!(
+        preview.modified_at.is_some(),
+        "the real modification date is still reported"
+    );
 
     // A text document still reports its creation basis, proving the change is scoped.
     let txt = library.join("notes.md");
@@ -156,10 +196,16 @@ fn preview_never_reports_a_media_duration_as_a_creation_date() {
         warning: None,
     };
     let did = hefty_search::store::record_id(&tcanon);
-    state.store.upsert_record(&did, &dmeta, &dsecret, None, None).unwrap();
+    state
+        .store
+        .upsert_record(&did, &dmeta, &dsecret, None, None)
+        .unwrap();
     state.refresh_index().unwrap();
     let dprev = hefty_search::commands::get_preview_impl(&state, did).unwrap();
-    assert!(dprev.created_at.is_some(), "a document keeps its real creation basis");
+    assert!(
+        dprev.created_at.is_some(),
+        "a document keeps its real creation basis"
+    );
 }
 
 /// Malformed, out-of-range and hostile ids must be refused, never resolved to an
@@ -170,16 +216,34 @@ fn hostile_and_invalid_occurrence_ids_are_refused() {
     let library = dir.path().join("library");
     let (source, _) = write_source(&library, "clip.wav");
     let canonical = source.canonicalize().unwrap();
-    let state = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
     state.store.add_folder("rfolder", &library).unwrap();
     let rid = hefty_search::store::record_id(&canonical);
     state
         .store
-        .upsert_record(&rid, &audio_record_meta(), &audio_secret(canonical.to_str().unwrap(), 8.76), None, None)
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
         .unwrap();
     state
         .store
-        .save_occurrences(&rid, &[(0.0, 4.0, OccurrenceSecret { text: "x".into(), transcript: true, ..Default::default() })])
+        .save_occurrences(
+            &rid,
+            &[(
+                0.0,
+                4.0,
+                OccurrenceSecret {
+                    text: "x".into(),
+                    transcript: true,
+                    ..Default::default()
+                },
+            )],
+        )
         .unwrap();
     state.refresh_index().unwrap();
 
@@ -190,7 +254,6 @@ fn hostile_and_invalid_occurrence_ids_are_refused() {
         format!("{rid}#"),
         format!("{rid}##0"),
         format!("{rid}#abc"),
-        format!("{}#0", rid),
         "#0".to_string(),
         format!("{rid}#0/0"),
     ] {
@@ -214,16 +277,34 @@ fn preview_is_refused_after_the_folder_is_removed() {
     let library = dir.path().join("library");
     let (source, _) = write_source(&library, "clip.wav");
     let canonical = source.canonicalize().unwrap();
-    let state = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
     state.store.add_folder("rfolder", &library).unwrap();
     let rid = hefty_search::store::record_id(&canonical);
     state
         .store
-        .upsert_record(&rid, &audio_record_meta(), &audio_secret(canonical.to_str().unwrap(), 8.76), None, None)
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
         .unwrap();
     state
         .store
-        .save_occurrences(&rid, &[(0.0, 4.0, OccurrenceSecret { text: "x".into(), transcript: true, ..Default::default() })])
+        .save_occurrences(
+            &rid,
+            &[(
+                0.0,
+                4.0,
+                OccurrenceSecret {
+                    text: "x".into(),
+                    transcript: true,
+                    ..Default::default()
+                },
+            )],
+        )
         .unwrap();
     state.refresh_index().unwrap();
 
@@ -245,12 +326,19 @@ fn media_search_result_is_actionable_through_the_real_command() {
     let library = dir.path().join("library");
     let (source, bytes) = write_source(&library, "clip.wav");
     let canonical = source.canonicalize().unwrap();
-    let state = AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
+    let state =
+        AppState::open_for_test(dir.path().join("index"), dir.path().join("models"), 0xED).unwrap();
     state.store.add_folder("rfolder", &library).unwrap();
     let rid = hefty_search::store::record_id(&canonical);
     state
         .store
-        .upsert_record(&rid, &audio_record_meta(), &audio_secret(canonical.to_str().unwrap(), 8.76), None, None)
+        .upsert_record(
+            &rid,
+            &audio_record_meta(),
+            &audio_secret(canonical.to_str().unwrap(), 8.76),
+            None,
+            None,
+        )
         .unwrap();
     state
         .store
@@ -259,18 +347,34 @@ fn media_search_result_is_actionable_through_the_real_command() {
             &[(
                 3.0,
                 7.0,
-                OccurrenceSecret { text: "blue office chair".into(), transcript: true, ..Default::default() },
+                OccurrenceSecret {
+                    text: "blue office chair".into(),
+                    transcript: true,
+                    ..Default::default()
+                },
             )],
         )
         .unwrap();
     state.refresh_index().unwrap();
 
-    let response =
-        hefty_search::commands::search_impl(&state, SearchQuery { query: "blue office chair".into(), ..Default::default() })
-            .unwrap();
-    let hit = response.results.iter().find(|r| r.name == "clip.wav").expect("the spoken span must match");
+    let response = hefty_search::commands::search_impl(
+        &state,
+        SearchQuery {
+            query: "blue office chair".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let hit = response
+        .results
+        .iter()
+        .find(|r| r.name == "clip.wav")
+        .expect("the spoken span must match");
     assert_eq!(hit.timestamp_seconds, Some(3.0));
-    assert!(hit.id.contains('#'), "a media hit must carry an occurrence id");
+    assert!(
+        hit.id.contains('#'),
+        "a media hit must carry an occurrence id"
+    );
 
     // The action seam must accept exactly the id the search handed out.
     let preview = hefty_search::commands::get_preview_impl(&state, hit.id.clone()).unwrap();

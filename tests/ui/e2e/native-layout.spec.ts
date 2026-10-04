@@ -1,29 +1,159 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
+/**
+ * The configured native window.
+ *
+ * 720x460 is what src-tauri actually configures, and at that height the desktop
+ * layout does not fit: the panel sat 190px down to match a 701px reference
+ * frame, so an open filter row put the results sheet bottom at 581 and the
+ * Backpack button off screen entirely.
+ *
+ * This asserts the whole flow stays inside the viewport with the filter row
+ * open, that every filter control is genuinely hit-testable rather than merely
+ * present, that the results scroll far enough to show a complete thumbnail and
+ * its label, and that both sheets open and Escape closes them.
+ *
+ * The `:has(...)` selector below is Chromium-only and lives in the test, never
+ * in production CSS.
+ */
+
+const VIEWPORT = { width: 720, height: 460 };
+
+const RESULTS = '.panel:has(.panel-main)';
+const SCROLL_PORT = '.panel:has(.panel-main) .panel-body';
+
+async function boxOf(page: Page, selector: string): Promise<{ top: number; bottom: number }> {
+  const box = await page.locator(selector).boundingBox();
+  expect(box, `${selector} has a rendered box`).not.toBeNull();
+  return { top: box!.y, bottom: box!.y + box!.height };
+}
+
+/** Everything the panel draws has to sit inside the window, top to bottom. */
 async function assertFits(page: Page) {
-  for (const selector of ['.pill', '.panel.has-preview, .panel:has(.panel-main)', '.panel-tail']) {
-    const box = await page.locator(selector).boundingBox();
-    expect(box, `${selector} has a rendered box`).not.toBeNull();
-    expect(box!.x, `${selector} left`).toBeGreaterThanOrEqual(0);
-    expect(box!.y, `${selector} top`).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width, `${selector} right`).toBeLessThanOrEqual(720);
-    expect(box!.y + box!.height, `${selector} bottom`).toBeLessThanOrEqual(460);
+  for (const selector of ['.pill', RESULTS, '.panel-tail']) {
+    const box = await boxOf(page, selector);
+    expect(box.top, `${selector} top`).toBeGreaterThanOrEqual(0);
+    expect(box.bottom, `${selector} bottom`).toBeLessThanOrEqual(VIEWPORT.height);
   }
+  const width = await page.locator('.pill').boundingBox();
+  expect(width!.x).toBeGreaterThanOrEqual(0);
+  expect(width!.x + width!.width).toBeLessThanOrEqual(VIEWPORT.width);
+}
+
+/**
+ * A control is reachable only if the browser hands the click to it. Checking
+ * bounding boxes alone would pass for a control sitting under the results
+ * sheet, which is exactly the overlay defect this file keeps out.
+ */
+async function assertHitTestable(page: Page, control: Locator, label: string) {
+  const box = await control.boundingBox();
+  expect(box, `${label} has a box`).not.toBeNull();
+  expect(box!.height, `${label} is not collapsed`).toBeGreaterThan(16);
+  expect(box!.y, `${label} is on screen`).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height, `${label} is on screen`).toBeLessThanOrEqual(VIEWPORT.height);
+
+  const hit = await page.evaluate(
+    ([x, y]) => {
+      const view = globalThis as unknown as {
+        document: {
+          elementFromPoint(px: number, py: number): { closest(sel: string): unknown } | null;
+        };
+      };
+      const el = view.document.elementFromPoint(Math.round(x), Math.round(y));
+      return el ? el.closest('button, select, input, summary') !== null : false;
+    },
+    [box!.x + box!.width / 2, box!.y + box!.height / 2] as const,
+  );
+  expect(hit, `${label} receives the click at its own centre`).toBe(true);
 }
 
 test('panel remains usable at the configured native viewport', async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 460 });
+  await page.setViewportSize(VIEWPORT);
   await page.goto('/');
   const field = page.getByRole('combobox', { name: /search your library/i });
   await expect(field).toBeVisible();
-  await page.screenshot({ path: '.local/native-layout/01-resting.png' });
   await assertFits(page);
+  await page.screenshot({ path: '.local/ui-native-layout/01-resting.png' });
+
+  // The synthetic-data label stays honest and must not sit on the pill.
+  const banner = await boxOf(page, '.banner');
+  const pill = await boxOf(page, '.pill');
+  expect(banner.bottom, 'banner clears the pill').toBeLessThanOrEqual(pill.top);
+  await expect(page.getByText(/synthetic fixture preview/i)).toBeVisible();
+
   await field.fill('bridge');
   await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
-  await page.screenshot({ path: '.local/native-layout/02-results.png' });
   await assertFits(page);
+  await page.screenshot({ path: '.local/ui-native-layout/02-results.png' });
+
+  // The step that failed: the filter row open, everything still inside.
   await page.getByRole('button', { name: 'Show filters' }).click();
   await expect(page.getByLabel(/date scope/i)).toBeVisible();
-  await page.screenshot({ path: '.local/native-layout/03-filters.png' });
   await assertFits(page);
+
+  for (const [label, locator] of [
+    ['kind chip', page.locator('.chips .chip').first()],
+    ['folder scope', page.getByLabel(/folder scope/i)],
+    ['date scope', page.getByLabel(/date scope/i)],
+    ['sort order', page.getByLabel(/sort order/i)],
+    ['settings', page.getByRole('button', { name: /^settings$/i })],
+  ] as const) {
+    await assertHitTestable(page, locator, label);
+  }
+
+  await page.screenshot({ path: '.local/ui-native-layout/03-filters-open.png' });
+});
+
+test('results scroll far enough to show a whole thumbnail and its label', async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto('/');
+  const field = page.getByRole('combobox', { name: /search your library/i });
+  await field.fill('bridge');
+  await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show filters' }).click();
+  await expect(page.getByLabel(/date scope/i)).toBeVisible();
+
+  const port = await boxOf(page, SCROLL_PORT);
+  const thumb = await page.locator('.group-row .thumb').first().boundingBox();
+  const label = await page.locator('.card-label').first().boundingBox();
+  expect(thumb!.height, 'thumbnail keeps the reference 104px').toBeGreaterThanOrEqual(104);
+
+  // Unscrolled, the first row is a whole thumbnail and not a sliver.
+  expect(thumb!.y, 'thumbnail top inside the scroll port').toBeGreaterThanOrEqual(port.top - 1);
+  expect(thumb!.y + thumb!.height, 'thumbnail fully inside the scroll port').toBeLessThanOrEqual(
+    port.bottom + 1,
+  );
+  expect(label!.y + label!.height, 'file name fully inside the scroll port').toBeLessThanOrEqual(
+    port.bottom + 1,
+  );
+
+  // And there is real scroll range, so the rest of the strip is reachable.
+  const range = await page
+    .locator(SCROLL_PORT)
+    .evaluate((node) => node.scrollHeight - node.clientHeight);
+  expect(range, 'results scroll').toBeGreaterThan(0);
+});
+
+test('both sheets open and Escape closes them at the native viewport', async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto('/');
+  await page.getByRole('combobox', { name: /search your library/i }).click();
+  await page.getByRole('button', { name: 'Show filters' }).click();
+
+  await page.getByRole('button', { name: /indexing and folders/i }).click();
+  await expect(page.getByRole('region', { name: /indexing/i })).toBeVisible();
+  await assertFits(page);
+  await page.screenshot({ path: '.local/ui-native-layout/04-indexing.png' });
+  // Collapsing the filter row unmounts the focused button, which used to drop
+  // focus onto <body> and kill every panel key handler.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('region', { name: /indexing/i })).toBeHidden();
+
+  await page.getByRole('button', { name: 'Show filters' }).click();
+  await page.getByRole('button', { name: /^settings$/i }).click();
+  await expect(page.getByRole('region', { name: /settings/i })).toBeVisible();
+  await assertFits(page);
+  await page.screenshot({ path: '.local/ui-native-layout/05-settings.png' });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('region', { name: /settings/i })).toBeHidden();
 });

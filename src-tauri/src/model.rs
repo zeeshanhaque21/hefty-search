@@ -401,6 +401,11 @@ pub struct PreviewPayload {
     /// unaffected, and the field is omitted rather than sent as null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp_seconds: Option<f64>,
+    /// Bounded data URL of the frame this occurrence points at, for a video
+    /// occurrence. Absent for a whole-file preview and for audio. Additive and
+    /// omitted rather than null, like `timestampSeconds`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
     /// Extra user-safe rows, including any per-file warning.

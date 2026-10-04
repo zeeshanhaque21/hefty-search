@@ -11,6 +11,36 @@ use crate::preprocess;
 use crate::session;
 use crate::types::ModelStatus;
 
+/// Times a load stage when the test observer is compiled in, and evaluates to the plain call
+/// otherwise.
+///
+/// One macro rather than two copies of `load`: under `cfg(test)` each stage is recorded against a
+/// shared clock, and in a release build the arm expands to the bare expression with no observer
+/// call at all. Production behaviour is identical either way, and the profiling view cannot drift
+/// away from the real path because it *is* the real path.
+macro_rules! stage {
+    (try $label:expr, $body:expr) => {{
+        #[cfg(test)]
+        {
+            $crate::profile::try_stage($label, $body)
+        }
+        #[cfg(not(test))]
+        {
+            $body
+        }
+    }};
+    ($label:expr, $body:expr) => {{
+        #[cfg(test)]
+        {
+            $crate::profile::stage($label, $body)
+        }
+        #[cfg(not(test))]
+        {
+            $body
+        }
+    }};
+}
+
 /// ONNX Runtime intra-op thread cap. Bounded so a large model cannot starve the desktop UI.
 const MAX_INTRA_THREADS: usize = 4;
 
@@ -80,7 +110,7 @@ impl EngineInner {
 
     pub(crate) fn load(&self, root: &Path, manifest: &Manifest) -> Result<(), InferenceError> {
         // Verify before touching ONNX Runtime: a corrupt cache must never reach a session.
-        download::verify_all(root, manifest)?;
+        stage!(try "verify_all", || download::verify_all(root, manifest))?;
 
         let mut guard = self.lock()?;
         if guard.is_some() {
@@ -91,32 +121,42 @@ impl EngineInner {
         let text_dir = root.join(&manifest.text.directory);
         let threads = available_threads();
 
-        let vision = session::open_session(
-            &visual_dir.join("vision_model.onnx"),
-            &format!("{} vision tower", manifest.visual.id),
-            threads,
-        )?;
+        let vision = stage!(try "session:vision" => {
+            session::open_session(
+                &visual_dir.join("vision_model.onnx"),
+                &format!("{} vision tower", manifest.visual.id),
+                threads,
+            )
+        })?;
         let vision_wants_mask = session::declares_input(&vision, "attention_mask");
-        let siglip_text = session::open_session(
-            &visual_dir.join("text_model.onnx"),
-            &format!("{} text tower", manifest.visual.id),
-            threads,
-        )?;
+        let siglip_text = stage!(try "session:siglip_text" => {
+            session::open_session(
+                &visual_dir.join("text_model.onnx"),
+                &format!("{} text tower", manifest.visual.id),
+                threads,
+            )
+        })?;
         let siglip_text_wants_mask = session::declares_input(&siglip_text, "attention_mask");
-        let siglip_tokenizer = load_tokenizer(
-            &visual_dir.join("tokenizer.json"),
-            &format!("{} tokenizer", manifest.visual.id),
-        )?;
-        let text = session::open_session(
-            &text_dir.join("model.onnx"),
-            &format!("{} encoder", manifest.text.id),
-            threads,
-        )?;
+        let siglip_tokenizer = stage!(try "tokenizer:siglip" => {
+            load_tokenizer(
+                &visual_dir.join("tokenizer.json"),
+                &format!("{} tokenizer", manifest.visual.id),
+            )
+        })?;
+        let text = stage!(try "session:text" => {
+            session::open_session(
+                &text_dir.join("model.onnx"),
+                &format!("{} encoder", manifest.text.id),
+                threads,
+            )
+        })?;
         let text_wants_mask = session::declares_input(&text, "attention_mask");
-        let text_tokenizer = load_tokenizer(
-            &text_dir.join("tokenizer.json"),
-            &format!("{} tokenizer", manifest.text.id),
-        )?;
+        let text_tokenizer = stage!(try "tokenizer:text" => {
+            load_tokenizer(
+                &text_dir.join("tokenizer.json"),
+                &format!("{} tokenizer", manifest.text.id),
+            )
+        })?;
 
         *guard = Some(Loaded {
             vision,

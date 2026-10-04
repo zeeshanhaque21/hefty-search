@@ -353,6 +353,417 @@ fn warn_only(message: String) -> MediaIndexOutcome {
     }
 }
 
+/// The custom scheme that serves indexed media bytes to the renderer.
+pub const MEDIA_SCHEME: &str = "hefty-media";
+
+/// Largest body this protocol will ever place in a response, in bytes.
+///
+/// A full GET of anything larger is refused with 413 rather than truncated, so
+/// a client can never mistake a partial body for the whole file. A range request
+/// is still served, bounded by this same ceiling.
+pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+/// Largest single read from disk for one response, in bytes.
+///
+/// Chosen so the file handle work per request is bounded and predictable
+/// regardless of how large the requested range is.
+pub const MAX_CHUNK_BYTES: usize = 1024 * 1024;
+
+/// A playable URL for one indexed media result.
+///
+/// The opaque id is percent-encoded, which is not cosmetic. A timed id is
+/// `{recordId}#{ordinal}`, and a raw `#` starts a URL FRAGMENT: fragments are
+/// never transmitted, so the handler would receive the bare record id and could
+/// not tell which occurrence was asked for. Encoding the separator preserves it.
+///
+/// The URL carries the id and nothing else: no path, no file name, no directory.
+///
+/// The host is `localhost`, which is what Tauri's `convertFileSrc(id,
+/// "hefty-media")` produces on macOS and Linux; on Windows the same helper
+/// yields `http://hefty-media.localhost/...`. The renderer should prefer
+/// `convertFileSrc` and treat this string as the canonical form.
+pub fn media_url(result_id: &str) -> String {
+    format!("{MEDIA_SCHEME}://localhost/{}", encode_media_id(result_id))
+}
+
+/// Extract the opaque id from a media URL, or `None` if it is not one.
+///
+/// Accepts both the custom-scheme form and Tauri's Windows mapped form, so a
+/// renderer may hand back either. Rejects a URL carrying a query, a second path
+/// segment, or an id outside the known alphabet.
+pub fn decode_media_id_from_url(url: &str) -> Option<String> {
+    let rest = if let Some(r) = url.strip_prefix(&format!("{MEDIA_SCHEME}://localhost/")) {
+        r
+    } else if let Some(r) = url.strip_prefix(&format!("http://{MEDIA_SCHEME}.localhost/")) {
+        r
+    } else if let Some(r) = url.strip_prefix(&format!("https://{MEDIA_SCHEME}.localhost/")) {
+        r
+    } else if let Some(r) = url.strip_prefix(&format!("{MEDIA_SCHEME}://media/")) {
+        // Accepted so an older stored URL still resolves, but the canonical form
+        // produced above is the localhost host.
+        r
+    } else {
+        return None;
+    };
+    // No query, no fragment, exactly one path segment.
+    if rest.contains('?') || rest.contains('#') || rest.contains('/') || rest.is_empty() {
+        return None;
+    }
+    decode_media_id(rest)
+}
+
+/// Percent-encode an opaque id.
+///
+/// The id alphabet produced by the store is `[a-z0-9#]`, so this only ever has to
+/// escape the separator. Anything outside that alphabet is rejected rather than
+/// encoded, which keeps a crafted string from becoming a path or a second
+/// segment, and keeps a general-purpose decoder out of the codebase.
+fn encode_media_id(id: &str) -> String {
+    let mut out = String::with_capacity(id.len() + 4);
+    for b in id.bytes() {
+        match b {
+            b'a'..=b'z' | b'0'..=b'9' => out.push(b as char),
+            b'#' => out.push_str("%23"),
+            // Refuse rather than encode: an id outside the alphabet is not
+            // something this store can have produced.
+            _ => out.push_str("%00"),
+        }
+    }
+    out
+}
+
+/// Inverse of [`encode_media_id`], with the same strict alphabet.
+fn decode_media_id(encoded: &str) -> Option<String> {
+    let bytes = encoded.as_bytes();
+    let mut out = String::with_capacity(encoded.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'a'..=b'z' | b'0'..=b'9' => {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return None;
+                }
+                let hi = (bytes[i + 1] as char).to_digit(16)?;
+                let lo = (bytes[i + 2] as char).to_digit(16)?;
+                let v = (hi * 16 + lo) as u8;
+                // Only the separator is a legal escape.
+                if v != b'#' {
+                    return None;
+                }
+                out.push('#');
+                i += 3;
+            }
+            _ => return None,
+        }
+    }
+    // The decoder must produce something the action resolver could have minted.
+    if out.is_empty() || !out.starts_with('r') {
+        return None;
+    }
+    Some(out)
+}
+
+/// Parse a single HTTP `Range` header against a known length.
+///
+/// Returns a half-open `(start, end)` pair. Uses checked arithmetic throughout and
+/// caps the result at [`MAX_BODY_BYTES`]; a browser asking for the tail of a
+/// large clip gets the first chunk and requests the rest.
+///
+/// Multi-range is refused rather than answered with a speculative
+/// `multipart/byteranges` body.
+pub fn parse_range_header(header: &str, len: usize) -> Result<(usize, usize), MediaHttpError> {
+    let spec = header.trim();
+    let Some(rest) = spec.strip_prefix("bytes=") else {
+        return Err(MediaHttpError::bad_request("Only byte ranges are supported."));
+    };
+    // Exactly one range. A comma means a multi-range request.
+    if rest.contains(',') {
+        return Err(MediaHttpError::bad_request("Multiple ranges are not supported."));
+    }
+    let Some((raw_start, raw_end)) = rest.split_once('-') else {
+        return Err(MediaHttpError::bad_request("Malformed byte range."));
+    };
+    let raw_start = raw_start.trim();
+    let raw_end = raw_end.trim();
+
+    if raw_start.is_empty() {
+        // Suffix form: the last N bytes.
+        let n: usize = raw_end
+            .parse()
+            .map_err(|_| MediaHttpError::bad_request("Malformed byte range."))?;
+        if n == 0 || len == 0 {
+            return Err(MediaHttpError::unsatisfiable(len));
+        }
+        // Clamp so a huge suffix cannot wrap: len - n, or the whole file.
+        let start = len.saturating_sub(n);
+        let end = len.min(start.saturating_add(MAX_BODY_BYTES));
+        return Ok((start, end));
+    }
+
+    let start: usize = raw_start
+        .parse()
+        .map_err(|_| MediaHttpError::bad_request("Malformed byte range."))?;
+    if start >= len {
+        return Err(MediaHttpError::unsatisfiable(len));
+    }
+    // An open-ended or over-long end is clamped, never wrapped.
+    let end = if raw_end.is_empty() {
+        len
+    } else {
+        let requested: usize = raw_end
+            .parse()
+            .map_err(|_| MediaHttpError::bad_request("Malformed byte range."))?;
+        if requested < start {
+            return Err(MediaHttpError::bad_request("Malformed byte range."));
+        }
+        requested
+            .checked_add(1)
+            .ok_or_else(|| MediaHttpError::bad_request("Byte range overflows."))?
+    };
+    let end = end.min(len);
+    if end <= start {
+        return Err(MediaHttpError::unsatisfiable(len));
+    }
+    if end - start > MAX_BODY_BYTES {
+        return Ok((start, start + MAX_BODY_BYTES));
+    }
+    Ok((start, end))
+}
+
+/// A bounded protocol error: a status plus a short message that never contains a
+/// filesystem path or any other private detail.
+#[derive(Debug, Clone)]
+pub struct MediaHttpError {
+    /// HTTP status code.
+    pub status: u16,
+    /// Short, path-free message.
+    pub message: String,
+    /// `Content-Range: bytes */len` for a 416, when the length is known.
+    pub content_range: Option<String>,
+}
+
+impl MediaHttpError {
+    fn bad_request(message: &str) -> Self {
+        Self { status: 400, message: message.to_string(), content_range: None }
+    }
+
+    fn unsatisfiable(len: usize) -> Self {
+        Self {
+            status: 416,
+            message: "The requested range is outside this file.".to_string(),
+            content_range: Some(format!("bytes */{len}")),
+        }
+    }
+
+    fn not_found() -> Self {
+        Self {
+            status: 404,
+            message: "That result is no longer available.".to_string(),
+            content_range: None,
+        }
+    }
+}
+
+/// Content types this protocol will serve.
+///
+/// Derived from the indexed media kind and extension. Documents, executables and
+/// anything that could execute in a renderer context are deliberately absent.
+fn content_type_for(kind: crate::model::MediaKind, ext: &str) -> Option<&'static str> {
+    match kind {
+        crate::model::MediaKind::Audio => match ext {
+            "wav" => Some("audio/wav"),
+            "mp3" => Some("audio/mpeg"),
+            "m4a" | "aac" => Some("audio/mp4"),
+            "flac" => Some("audio/flac"),
+            "ogg" | "oga" => Some("audio/ogg"),
+            "aiff" | "aif" => Some("audio/aiff"),
+            _ => None,
+        },
+        crate::model::MediaKind::Video => match ext {
+            "mp4" | "m4v" => Some("video/mp4"),
+            "webm" => Some("video/webm"),
+            "mov" => Some("video/quicktime"),
+            "mkv" => Some("video/x-matroska"),
+            "avi" => Some("video/x-msvideo"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Serve one media request. Pure: no Tauri runtime, no globals.
+///
+/// This is the whole security boundary. On every single request it re-resolves
+/// the opaque id through the encrypted store, confirms the record is still
+/// `Indexed`, confirms the source still lives inside a currently selected root,
+/// and only then opens a file handle. Nothing from the URL is ever used as a
+/// filesystem path, so a crafted id cannot address a file the store did not
+/// index. Removing the folder or losing the key therefore revokes byte serving
+/// immediately, with no cached state to go stale.
+pub fn serve_media(
+    state: &crate::state::AppState,
+    req: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    match try_serve(state, req) {
+        Ok(resp) => resp,
+        Err(e) => error_response(&e),
+    }
+}
+
+fn try_serve(
+    state: &crate::state::AppState,
+    req: &tauri::http::Request<Vec<u8>>,
+) -> Result<tauri::http::Response<Vec<u8>>, MediaHttpError> {
+    // GET and HEAD only. No POST, no OPTIONS, no method override.
+    let method = req.method();
+    if method != tauri::http::Method::GET && method != tauri::http::Method::HEAD {
+        return Err(MediaHttpError { status: 405, message: "Only GET and HEAD are supported.".into(), content_range: None });
+    }
+    let is_head = method == tauri::http::Method::HEAD;
+
+    let Some(url) = Some(req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("")).filter(|u| !u.is_empty()) else {
+        return Err(MediaHttpError::bad_request("Malformed request URI."));
+    };
+    // A query string has no meaning here and is a smuggling vector.
+    if url.contains('?') {
+        return Err(MediaHttpError::bad_request("This endpoint takes no query parameters."));
+    }
+    let id = decode_media_id_from_url(url).ok_or_else(|| MediaHttpError::not_found())?;
+
+    let (path, ext, kind) = resolve_media_source(state, &id).ok_or_else(MediaHttpError::not_found)?;
+
+    let ct = content_type_for(kind, &ext)
+        .ok_or_else(|| MediaHttpError { status: 415, message: "This file type is not served for playback.".into(), content_range: None })?;
+
+    let meta = std::fs::metadata(&path).map_err(|_| MediaHttpError::not_found())?;
+    let len = meta.len();
+    if !meta.is_file() {
+        return Err(MediaHttpError::not_found());
+    }
+
+    let range = req.headers().get("range").map(|v| v.to_str().unwrap_or(""));
+    let mut builder = tauri::http::Response::builder()
+        .header("Accept-Ranges", "bytes")
+        .header("Content-Type", ct)
+        // The renderer is same-origin; nothing here is shareable or credentialed.
+        .header("Cache-Control", "no-store");
+
+    match range {
+        None => {
+            // Whole-file GET. Refuse rather than truncate.
+            if len > MAX_BODY_BYTES as u64 {
+                return Err(MediaHttpError {
+                    status: 413,
+                    message: "This file is too large to serve whole. Request a byte range.".into(),
+                    content_range: None,
+                });
+            }
+            builder = builder.status(200).header("Content-Length", len);
+            if is_head {
+                // Truthful metadata, and no read or allocation at all.
+                return builder.body(Vec::new()).map_err(|_| MediaHttpError::not_found());
+            }
+            let body = read_bounded(&path, 0, len as usize)?;
+            builder.body(body).map_err(|_| MediaHttpError::not_found())
+        }
+        Some(h) => {
+            let (start, end) = parse_range_header(h, len as usize)?;
+            let n = end - start;
+            builder = builder
+                .status(206)
+                .header("Content-Range", format!("bytes {}-{}/{}", start, end - 1, len))
+                .header("Content-Length", n);
+            if is_head {
+                return builder.body(Vec::new()).map_err(|_| MediaHttpError::not_found());
+            }
+            let body = read_bounded(&path, start, end)?;
+            builder.body(body).map_err(|_| MediaHttpError::not_found())
+        }
+    }
+}
+
+/// Read at most one bounded chunk. Never allocates the whole file, and never
+/// trusts the requested length without re-checking the file's real size.
+fn read_bounded(path: &std::path::Path, start: usize, end: usize) -> Result<Vec<u8>, MediaHttpError> {
+    use std::io::{Read as _, Seek as _};
+    let want = end.saturating_sub(start);
+    if want == 0 || want > MAX_BODY_BYTES {
+        return Err(MediaHttpError { status: 413, message: "Requested range is too large.".into(), content_range: None });
+    }
+    // Re-stat after the index was consulted, so a file that shrank or was
+    // replaced cannot make us read past its end.
+    let meta = std::fs::metadata(path).map_err(|_| MediaHttpError::not_found())?;
+    let real = meta.len() as usize;
+    if start >= real {
+        return Err(MediaHttpError::not_found());
+    }
+    let end = end.min(real);
+    let n = end - start;
+
+    let mut f = std::fs::File::open(path).map_err(|_| MediaHttpError::not_found())?;
+    // Seek with checked arithmetic; a negative or wrapping offset is refused.
+    let offset = u64::try_from(start).map_err(|_| MediaHttpError::bad_request("Invalid offset."))?;
+    f.seek(std::io::SeekFrom::Start(offset)).map_err(|_| MediaHttpError::not_found())?;
+
+    let mut buf = vec![0u8; n];
+    f.read_exact(&mut buf).map_err(|_| MediaHttpError::not_found())?;
+    Ok(buf)
+}
+
+/// Resolve an opaque id to a playable source, or `None` if it may not be served.
+///
+/// The path comes from the encrypted record and is then re-validated against the
+/// CURRENT selected roots, which is what makes folder removal revoke serving.
+fn resolve_media_source(
+    state: &crate::state::AppState,
+    id: &str,
+) -> Option<(std::path::PathBuf, String, crate::model::MediaKind)> {
+    let (record_id, ordinal) = crate::commands::split_occurrence_id_for_protocol(id)?;
+    let (records, _) = state.store.load_all().ok()?;
+    let record = records.into_iter().find(|r| r.id == record_id)?;
+    // Only a currently indexed, non-quarantined record may serve bytes.
+    if record.meta.state != crate::store::RecordState::Indexed {
+        return None;
+    }
+    if !matches!(record.meta.kind, crate::model::MediaKind::Audio | crate::model::MediaKind::Video) {
+        return None;
+    }
+    // The occurrence must exist and belong to this record.
+    let (occurrences, _) = state.store.load_occurrences().ok()?;
+    let occ = occurrences.iter().find(|o| o.record_id == record_id && o.ordinal == ordinal)?;
+    if !occ.start_seconds.is_finite() {
+        return None;
+    }
+    // Re-resolve against the live root list: this is the check that makes a
+    // removed folder, a swapped symlink, or a moved file stop serving.
+    let roots = state.roots().ok()?;
+    let path = crate::actions::resolve_indexed(&record.secret.path, &roots).ok()?;
+    Some((path, record.secret.extension.to_ascii_lowercase(), record.meta.kind))
+}
+
+/// A bounded error response. The body is a fixed short message, never an error
+/// chain, a path, or any other private detail.
+fn error_response(e: &MediaHttpError) -> tauri::http::Response<Vec<u8>> {
+    let mut b = tauri::http::Response::builder()
+        .status(e.status)
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .header("Cache-Control", "no-store")
+        .header("Content-Length", e.message.len());
+    if let Some(cr) = &e.content_range {
+        b = b.header("Content-Range", cr.clone());
+    }
+    b.body(e.message.clone().into_bytes()).unwrap_or_else(|_| {
+        tauri::http::Response::builder()
+            .status(e.status)
+            .body(Vec::new())
+            .expect("a body-free response always builds")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,6 +19,8 @@ mod error;
 mod hash;
 pub mod manifest;
 pub mod preprocess;
+#[cfg(test)]
+mod profile;
 mod session;
 mod types;
 pub mod url_policy;

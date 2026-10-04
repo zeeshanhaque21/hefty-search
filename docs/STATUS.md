@@ -7,7 +7,7 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport and downloader reviews are rate-limited, with no verdict or reset time available.
-Disjoint Space Bunny visual-panel and backend media-search builds continue.
+Disjoint Space Bunny native-viewport, media-protocol, and inference-load diagnosis lanes continue.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -31,7 +31,8 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
 | Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
-| Timestamped media indexing/search | Real timed audio/video retrieval reported; safe preview/action routing and latency diagnosis active | Space Bunny backend |
+| Timestamped media indexing/search | Real timed retrieval and resolver/preview repair reported; bounded media URI handler active | Space Bunny backend |
+| Model loading latency | Measured 256-second load plus unattributed teardown cost; bounded stage diagnosis active | Space Bunny inference |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -59,6 +60,8 @@ The round-three resting chrome repair passed builder checks, but a new coordinat
 Its failing assertion, inspected screenshot, and assigned repair are recorded in docs/verification/027-native-viewport-reproduction.md.
 The backend media builder reports real timed retrieval and encrypted persistence, but preview/action routing, player seek, tool bundling, and measured desktop latency remain open.
 Its actual log boundaries and follow-up scope are recorded in docs/verification/028-timestamped-media-backend-handoff.md.
+Media resolver and preview metadata repairs passed builder checks, but source delivery is not implemented and is not a playback pass.
+The bounded protocol assignment and measured load-profile limitations are recorded in docs/verification/029-media-preview-routing-handoff.md.
 
 ## Backend handoff
 

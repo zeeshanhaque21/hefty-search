@@ -573,9 +573,16 @@ export function App() {
           */}
           <div className="filter-tools">
             {/*
-              Opening a surface closes this row. The sheet is a popover over the
-              results and would otherwise sit on top of the very buttons that
-              opened it, which is a real trap rather than only a test problem.
+              Opening a surface closes this row, because the sheet is a popover
+              anchored in the same place and would otherwise sit on top of the
+              very buttons that opened it.
+
+              Focus has to move with it. Collapsing a row that contains the
+              focused control unmounts it, and focus falls back to <body>,
+              which is outside this element's key handler: Escape, the arrows
+              and every shortcut then do nothing until the user clicks back into
+              the panel. Handing focus to the field keeps the panel keyboard
+              alive and is where it already lives.
             */}
             <button
               type="button"
@@ -585,6 +592,7 @@ export function App() {
                 event.stopPropagation();
                 setFiltersOpen(false);
                 setSurface(surface === 'indexing' ? 'search' : 'indexing');
+                focusField();
               }}
             >
               Indexing and folders
@@ -607,6 +615,7 @@ export function App() {
                 event.stopPropagation();
                 setFiltersOpen(false);
                 setSurface(surface === 'settings' ? 'search' : 'settings');
+                focusField();
               }}
             >
               Settings
