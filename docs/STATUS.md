@@ -9,6 +9,9 @@ PR #1 now carries follow-up implementation rather than blocking baseline deliver
 Coordinator current-source watcher checks pass the representative real disk edit and eleven-test suite, and actual runtime network-denied cached inference passes one real test.
 The latest user instruction selects Space Bunny subagents, including fresh-context critics; historical Muse blocks are retained as history, not the current model requirement.
 See docs/verification/058-merged-baseline-and-continuation.md for exact evidence and remaining limits.
+Exact continuation fb64017 frontend/helper CI passed in run 37222307084, including Native script logic tests on Ubuntu.
+The fresh-context Space Bunny baseline critic passed ce25a12 and identified six initially soft-skipped model tests; the coordinator then ran all seven actual real_models cases with selected cache and no skips.
+Persistent Backpack implementation is active separately in issue #10 and draft PR #11, while watcher privacy/restart repairs continue on PR #1.
 The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
 The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
 Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.

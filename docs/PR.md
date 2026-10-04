@@ -46,6 +46,9 @@ The baseline is merged at 896dc9d; this PR contains only the follow-up delta aft
 Coordinator real OS edit-to-search and eleven watcher cases pass.
 Coordinator runtime network-denied cached inference passes one real semantic test with a successful live-control denial.
 Those narrow results and remaining watcher/privacy/native limits are recorded in docs/verification/058-merged-baseline-and-continuation.md.
+Exact fb64017 [Ubuntu frontend/helper CI passes](https://github.com/zeeshanhaque21/hefty-search/actions/runs/37222307084), including the new Native script logic tests step.
+The fresh-context Space Bunny baseline critic passed ce25a12 and identified six initial model soft skips; the coordinator then passed all seven real_models cases against selected cache with zero skips.
+Persistent Backpack proceeds separately in [PR #11](https://github.com/zeeshanhaque21/hefty-search/pull/11), tracked by issue #10.
 
 Production protocol admission is now acquired before spawn, with coordinator burst/capacity checks passing.
 Backend corpusRevision publication, fully idle scope-safe refresh, cheap readiness, and the updated native wrapper targets pass their [joined coordinator gates](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md).

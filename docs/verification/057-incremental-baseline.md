@@ -15,7 +15,10 @@ No model-loading or verification policy was weakened.
 
 The coordinator ran cargo test --manifest-path crates/inference/Cargo.toml --locked in this isolated baseline checkout with CARGO_NET_OFFLINE=true and a process-local ORT_LIB_LOCATION.
 The six test binaries returned 15/9/7/23/12/0 passed, totaling 66 passing tests and seven explicit ignores.
-Both real_missing_models_produce_an_actionable_typed_error and real_corrupted_cached_file_is_a_checksum_mismatch_not_a_load passed.
+Correction from the subsequent fresh-context critic: six real_models cases returned early without the selected cache, so the initial total includes six runtime skips.
+The missing-model regression executed, but the initial corrupt-model passing status was a soft skip, not executed corruption proof.
+The coordinator subsequently selected the real cache explicitly and ran the corruption sample, then all seven real_models cases serially: seven passed, zero soft skips, in 61.13 seconds.
+Both actionable-error regressions therefore have actual executed proof; see docs/reviews/006-baseline-clean-checkout.md.
 Earlier frontend CI passed exact baseline ancestor abbe816; the new branch requires its own exact CI run before merging.
 
 ## Limits and follow-up

@@ -6,7 +6,9 @@ PR #9 merged the isolated development baseline into main at 896dc9d607cf2d431d59
 The merge API required exact head ce25a12b213a1689f4a3578d60884d620088c4dc, after the coordinator verified a clean mergeable state and passing frontend CI.
 The branch API independently confirms main points to that merge commit.
 PR #1 retains the watcher/offline/helper continuation, not the original baseline delivery gate.
-The baseline had 66 passing inference tests and seven explicit ignores, including both repaired readiness-message regressions.
+The baseline initially had 66 passing libtest statuses and seven explicit ignores; subsequent review found six of those statuses were runtime skips.
+The coordinator then explicitly selected cached models and passed all seven real_models cases, with no soft skips, including the actual corruption regression.
+See docs/reviews/006-baseline-clean-checkout.md for the preserved review and correction.
 Logged-in ego-browser space 12 showed the complete PR body with explicit incomplete-app limits and no broken evidence images; the new baseline body contains no images.
 No-mistakes remains uninitialized, so no pipeline pass is claimed.
 
@@ -27,8 +29,11 @@ Fixture bytes were unchanged, and the test passed in 8.99 seconds.
 This proves core cached semantic inference only, not whole-app offline behavior, ASR, native rendering, or encrypted indexing.
 
 Coordinator native build-helper logic passed 22 tests, and gate-isolation logic passed six tests.
-Portable bundle checker and offline policy test counts are recorded after final reconciliation; mocked policy success is not a native bundle or runtime proof.
-Exact Ubuntu CI for the newer helper step still needs the continuation push.
+Portable bundle-checker logic passed 25 tests, and offline-launcher policy tests passed 18; mocked policy success is not a native bundle or runtime proof.
+Exact Ubuntu CI passed continuation fb640171e9d2366be70a7b557c24dcf9a3c6f96a in run 37222307084, including the new Native script logic tests step.
+
+The persistent Backpack slice is assigned to a separate leased worktree on feat/persistent-backpack, with issue #10 and draft PR #11.
+Its representative actual selected-file persistence/reopen test must precede broad gates and a fresh-context critic.
 
 ## Model instruction
 
