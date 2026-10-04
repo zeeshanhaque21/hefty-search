@@ -8,7 +8,7 @@ import {
   readFilterToken,
   resolveKindAlias,
   setFilterToken,
-  toSearchRequest,
+  resolveSearchRequest,
 } from '../../src/lib/query';
 
 const NOW = Date.parse('2026-10-04T00:00:00Z');
@@ -99,8 +99,16 @@ describe('filter tokens', () => {
   it('replaces rather than duplicating a token', () => {
     const once = setFilterToken('type:photo bridge', 'kind', 'video');
     const twice = setFilterToken(once, 'kind', 'audio');
-    expect(twice.match(/kind:/g)).toHaveLength(1);
+    // The canonical spelling is written every time, so exactly one token exists.
+    expect(twice.match(/type:/g)).toHaveLength(1);
+    expect(twice.match(/kind:/g)).toBeNull();
     expect(readFilterToken(twice, 'kind')).toBe('audio');
+  });
+
+  it('rewrites a non-canonical alias into the canonical spelling', () => {
+    expect(setFilterToken('bridge kind:photo', 'kind', 'video')).toBe('bridge type:video');
+    expect(setFilterToken('bridge folder:Pictures', 'folderTerm', 'Documents')).toBe('bridge in:Documents');
+    expect(setFilterToken('bridge since:7d', 'dateFrom', '30d')).toBe('bridge after:30d');
   });
 
   it('removes either alias', () => {
@@ -109,10 +117,10 @@ describe('filter tokens', () => {
   });
 });
 
-describe('toSearchRequest', () => {
+describe('resolveSearchRequest', () => {
   it('only sends filters the backend understands', () => {
     const parsed = parseQuery('bridge type:photo sort:name after:30d limit:10', { now: NOW });
-    const request = toSearchRequest(parsed);
+    const request = resolveSearchRequest(parsed).request;
     expect(request).toEqual({
       query: 'bridge',
       kind: 'photo',
@@ -125,12 +133,18 @@ describe('toSearchRequest', () => {
   });
 
   it('uses caller paging as a default', () => {
-    const request = toSearchRequest(parseQuery('bridge'), { limit: 8, offset: 16 });
+    const request = resolveSearchRequest(parseQuery('bridge'), { limit: 8, offset: 16 }).request;
     expect(request.limit).toBe(8);
     expect(request.offset).toBe(16);
   });
 
   it('lets an explicit limit token beat the default', () => {
-    expect(toSearchRequest(parseQuery('bridge limit:3'), { limit: 99 }).limit).toBe(3);
+    expect(resolveSearchRequest(parseQuery('bridge limit:3'), { limit: 99 }).request.limit).toBe(3);
+  });
+
+  it('does not need folders when no folder token was typed', () => {
+    const resolved = resolveSearchRequest(parseQuery('bridge type:photo'));
+    expect(resolved.errors).toEqual([]);
+    expect(resolved.request.folderId).toBeUndefined();
   });
 });

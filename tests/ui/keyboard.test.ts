@@ -72,9 +72,15 @@ describe('resolveKey in the result grid', () => {
     expect(resolveKey(context({ ...grid, key: ' ' }))).toEqual({ type: 'preview-toggle' });
   });
 
-  it('navigates by row with Tab', () => {
-    expect(resolveKey(context({ ...grid, key: 'Tab' }))).toEqual({ type: 'move-row-next' });
-    expect(resolveKey(context({ ...grid, key: 'Tab', shift: true }))).toEqual({ type: 'move-row-previous' });
+  it('leaves Tab to the browser so focus can leave the grid', () => {
+    expect(resolveKey(context({ ...grid, key: 'Tab' }))).toBeNull();
+    expect(resolveKey(context({ ...grid, key: 'Tab', shift: true }))).toBeNull();
+  });
+
+  it('jumps a row with the modifier arrows instead', () => {
+    expect(resolveKey(context({ ...grid, key: 'ArrowRight', alt: true }))).toEqual({ type: 'move-row-next' });
+    expect(resolveKey(context({ ...grid, key: 'ArrowLeft', alt: true }))).toEqual({ type: 'move-row-previous' });
+    expect(resolveKey(context({ ...grid, key: 'ArrowDown', alt: true }))).toEqual({ type: 'move-row-next' });
   });
 
   it('steps through the preview with the horizontal arrows', () => {
@@ -113,6 +119,7 @@ describe('resolveKey globally', () => {
 describe('shortcutLabels', () => {
   it('uses platform glyphs on mac and words elsewhere', () => {
     expect(shortcutLabels(true).some((entry) => entry.keys === '⌘ ,')).toBe(true);
+    expect(shortcutLabels(true).some((entry) => entry.action.includes('row'))).toBe(true);
     expect(shortcutLabels(false).some((entry) => entry.keys === 'Ctrl ,')).toBe(true);
   });
 });

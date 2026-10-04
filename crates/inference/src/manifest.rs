@@ -148,7 +148,43 @@ impl Manifest {
         Ok(())
     }
 
-    fn validate_spec(&self, label: &str) -> Result<(), InferenceError> {
+    /// Verifies every pinned file of `spec` under `root` by SHA-256, without loading a session.
+    ///
+    /// Useful for a settings screen that must report per-model readiness.
+    ///
+    /// # Errors
+    /// Returns [`ErrorCode::ModelsMissing`] for an absent file and [`ErrorCode::ChecksumMismatch`]
+    /// for a file whose digest does not match the pin.
+    pub fn verify_spec_files(root: &Path, spec: &ModelSpec) -> Result<(), InferenceError> {
+        crate::download::verify_spec_files(root, spec)
+    }
+
+    /// Absolute path of `file` for `spec` under `root`.
+    #[must_use]
+    pub fn file_path(root: &Path, spec: &ModelSpec, file: &ManifestFile) -> PathBuf {
+        root.join(&spec.directory).join(&file.path)
+    }
+
+    /// Total pinned bytes across both models.
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        let sum = |spec: &ModelSpec| spec.files.iter().map(|f| f.bytes).sum::<u64>();
+        sum(&self.visual) + sum(&self.text)
+    }
+
+    /// The pinned file entry for a relative path inside a model's directory, if any.
+    #[must_use]
+    pub fn find_file<'a>(&'a self, spec: &'a ModelSpec, path: &str) -> Option<&'a ManifestFile> {
+        spec.files.iter().find(|f| f.path == path)
+    }
+}
+
+impl ModelSpec {
+    /// Rejects a spec that could not produce trustworthy embeddings.
+    ///
+    /// # Errors
+    /// Returns [`ErrorCode::ManifestInvalid`] with the specific inconsistency.
+    pub fn validate_spec(&self, label: &str) -> Result<(), InferenceError> {
         if self.id.is_empty() || self.directory.is_empty() || self.repository.is_empty() {
             return Err(InferenceError::new(
                 ErrorCode::ManifestInvalid,
@@ -161,7 +197,7 @@ impl Manifest {
                 format!("{label} model {} declares no licence", self.id),
             ));
         }
-        if self.revision.is_empty() || self.revision.len() < 7 {
+        if self.revision.len() < 7 {
             return Err(InferenceError::new(
                 ErrorCode::ManifestInvalid,
                 format!("{label} model {} is not pinned to a revision", self.id),
@@ -186,7 +222,12 @@ impl Manifest {
             ));
         }
         for file in &self.files {
-            if file.sha256.len() != 64 || !file.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            let valid_digest = file.sha256.len() == 64
+                && file
+                    .sha256
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+            if !valid_digest {
                 return Err(InferenceError::new(
                     ErrorCode::ManifestInvalid,
                     format!(
@@ -213,26 +254,16 @@ impl Manifest {
                     ),
                 ));
             }
+            if !file.url.contains(&self.revision) {
+                return Err(InferenceError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!(
+                        "{label} model {} file {} is not pinned to revision {}",
+                        self.id, file.path, self.revision
+                    ),
+                ));
+            }
         }
         Ok(())
-    }
-
-    /// Absolute path of `file` under `root`.
-    #[must_use]
-    pub fn file_path(&self, root: &Path, file: &ManifestFile) -> PathBuf {
-        root.join(&self.directory).join(&file.path)
-    }
-
-    /// Total pinned bytes across both models.
-    #[must_use]
-    pub fn total_bytes(&self) -> u64 {
-        let sum = |spec: &ModelSpec| spec.files.iter().map(|f| f.bytes).sum::<u64>();
-        sum(&self.visual) + sum(&self.text)
-    }
-
-    /// The pinned file entry for a relative path inside a model's directory, if any.
-    #[must_use]
-    pub fn find_file(&self, spec: &ModelSpec, path: &str) -> Option<&ManifestFile> {
-        spec.files.iter().find(|f| f.path == path)
     }
 }

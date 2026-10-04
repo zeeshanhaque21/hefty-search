@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseQuery, readFilterToken, setFilterToken, toSearchRequest } from '../../src/lib/query';
+import { parseQuery, readFilterToken, resolveSearchRequest, setFilterToken } from '../../src/lib/query';
 import { filterFixtures } from '../../src/lib/fixtureBackend';
 import type { FolderSummary } from '../../src/lib/types';
 
@@ -51,28 +51,28 @@ describe('F1 scope tokens use the aliases the parser accepts', () => {
 });
 
 describe('F1 typed in: resolves to a real folder id', () => {
+  const ok = (raw: string) => resolveSearchRequest(parseQuery(raw), { folders: FOLDERS });
+
   it('matches a chosen folder by exact basename', () => {
-    const request = toSearchRequest(parseQuery('bridge in:Pictures'), { folders: FOLDERS });
-    expect(request.folderId).toBe('f-pics');
+    expect(ok('bridge in:Pictures').request.folderId).toBe('f-pics');
   });
 
   it('matches case-insensitively on the basename', () => {
-    expect(toSearchRequest(parseQuery('bridge in:pictures'), { folders: FOLDERS }).folderId).toBe('f-pics');
+    expect(ok('bridge in:pictures').request.folderId).toBe('f-pics');
   });
 
   it('matches on a full path', () => {
-    const request = toSearchRequest(parseQuery('bridge in:/Users/me/Documents'), { folders: FOLDERS });
-    expect(request.folderId).toBe('f-docs');
+    expect(ok('bridge in:/Users/me/Documents').request.folderId).toBe('f-docs');
   });
 
   it('matches on a folder id', () => {
-    expect(toSearchRequest(parseQuery('bridge in:f-docs'), { folders: FOLDERS }).folderId).toBe('f-docs');
+    expect(ok('bridge in:f-docs').request.folderId).toBe('f-docs');
   });
 
   it('refuses an unknown folder instead of searching everything', () => {
-    const request = toSearchRequest(parseQuery('bridge in:Nope'), { folders: FOLDERS });
-    expect(request.folderId).toBeUndefined();
-    expect(request.invalidFolderTerm).toBe('Nope');
+    const resolved = ok('bridge in:Nope');
+    expect(resolved.request.folderId).toBeUndefined();
+    expect(resolved.errors[0]).toMatch(/no indexed folder/i);
   });
 
   it('refuses an ambiguous term instead of guessing', () => {
@@ -80,23 +80,39 @@ describe('F1 typed in: resolves to a real folder id', () => {
       { id: 'a', path: '/Users/me/Pictures', fileCount: 0, status: 'ready' as const },
       { id: 'b', path: '/Users/me/Backup/Pictures', fileCount: 0, status: 'ready' as const },
     ];
-    const request = toSearchRequest(parseQuery('bridge in:Pictures'), { folders: ambiguous });
-    expect(request.folderId).toBeUndefined();
-    expect(request.invalidFolderTerm).toBe('Pictures');
+    const resolved = resolveSearchRequest(parseQuery('bridge in:Pictures'), { folders: ambiguous });
+    expect(resolved.request.folderId).toBeUndefined();
+    expect(resolved.errors[0]).toMatch(/matches more than one/i);
   });
 
-  it('does not invent a backend key for the folder term', () => {
-    const request = toSearchRequest(parseQuery('bridge in:Pictures'), { folders: FOLDERS });
+  it('never sends an unsupported folder key to the backend', () => {
+    const request = ok('bridge in:Pictures').request;
     expect(Object.keys(request).sort()).toEqual(['folderId', 'query']);
   });
 
+  it('never sends the folder term or an error marker as an IPC field', () => {
+    const resolved = ok('bridge in:Nope');
+    expect(Object.keys(resolved.request)).not.toContain('folderTerm');
+    expect(Object.keys(resolved.request)).not.toContain('invalidFolderTerm');
+  });
+
   it('constrains a real filter through the request', () => {
-    const request = toSearchRequest(parseQuery('invoice in:Pictures'), { folders: FOLDERS });
-    expect(request.folderId).toBe('f-pics');
+    const resolved = ok('invoice in:Pictures');
+    expect(resolved.request.folderId).toBe('f-pics');
     const fixtures = [
-      { id: '1', path: '/a/x.png', name: 'x.png', kind: 'photo' as const, score: 0.5, matchType: 'semantic' as const, snippet: '', folderId: 'f-pics' },
-      { id: '2', path: '/b/y.png', name: 'y.png', kind: 'photo' as const, score: 0.5, matchType: 'semantic' as const, snippet: '', folderId: 'other' },
+      { id: '1', path: '/a/invoice.png', name: 'invoice.png', kind: 'photo' as const, score: 0.5, matchType: 'semantic' as const, snippet: 'invoice total', folderId: 'f-pics' },
+      { id: '2', path: '/b/invoice.png', name: 'invoice.png', kind: 'photo' as const, score: 0.5, matchType: 'semantic' as const, snippet: 'invoice total', folderId: 'other' },
     ];
-    expect(filterFixtures(request, fixtures).results.map((r) => r.id)).toEqual(['1']);
+    expect(filterFixtures(resolved.request, fixtures).results.map((r) => r.id)).toEqual(['1']);
+  });
+
+  it('leaves folderId absent when no folder token was typed', () => {
+    expect(ok('bridge').request.folderId).toBeUndefined();
+    expect(ok('bridge').errors).toEqual([]);
+  });
+
+  it('works with no folders selected at all', () => {
+    const resolved = resolveSearchRequest(parseQuery('bridge'), { folders: [] });
+    expect(resolved.request).toEqual({ query: 'bridge' });
   });
 });

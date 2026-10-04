@@ -11,7 +11,13 @@ import { SuggestionList } from './components/SuggestionList';
 import { BackpackIcon, CloseIcon, GearIcon, KeyboardIcon } from './components/Icons';
 import { parseCommandLine, suggestCommands } from './lib/commands';
 import { resolveKey } from './lib/keyboard';
-import { activeKindToken, applyKindCompletion, completeKindKind } from './lib/query';
+import {
+  activeKindToken,
+  applyKindCompletion,
+  completeKindKind,
+  readFilterToken,
+  resolveFolderId,
+} from './lib/query';
 import {
   columnsForWidth,
   flattenGroups,
@@ -123,33 +129,68 @@ export function App() {
     () => (parsed.commandMode ? suggestCommands(query) : []),
     [parsed.commandMode, query],
   );
-  const suggestionsOpen = commandSuggestions.length > 0 || kindCompletions.length > 0;
-  const suggestionCount = commandSuggestions.length + kindCompletions.length;
+  // F9: Escape closes the list but keeps the half-typed command. Dismissal is
+  // keyed to the exact query text it dismissed, so typing re-enables the list
+  // without needing an effect to reset anything.
+  const [dismissedQuery, setDismissedQuery] = useState<string | null>(null);
+  // F1: a typed `in:` token the panel cannot resolve must say so next to the
+  // folder control, not silently widen the search.
+  const folderTokenValue = readFilterToken(query, 'folderTerm');
+  const folderResolution = useMemo(
+    () =>
+      folderTokenValue === null
+        ? null
+        : resolveFolderId(folderTokenValue, appState?.folders ?? []),
+    [appState?.folders, folderTokenValue],
+  );
+  const folderError =
+    folderResolution && folderResolution.error ? folderResolution.error : null;
+
+  const suggestionsAvailable = commandSuggestions.length > 0 || kindCompletions.length > 0;
+  const suggestionsOpen = suggestionsAvailable && dismissedQuery !== query;
+  const suggestionCount = suggestionsAvailable ? commandSuggestions.length + kindCompletions.length : 0;
   // Clamped rather than reset by an effect, so a stale index can never point past
   // the end of a shrunken suggestion list.
   const activeSuggestion = suggestionCount === 0 ? 0 : Math.min(suggestionIndex, suggestionCount - 1);
 
+  /** Focuses the field. Selects nothing, so a click never destroys the query. */
   const focusField = useCallback(() => {
+    setFocus('field');
+    inputRef.current?.focus();
+  }, [setFocus]);
+
+  /** Used by the "/" shortcut, where replacing the whole query is the point. */
+  const selectField = useCallback(() => {
     setFocus('field');
     inputRef.current?.focus();
     inputRef.current?.select();
   }, [setFocus]);
 
-  const focusGrid = useCallback(() => {
-    setFocus('grid');
-    const first = rows[selectedIndex >= 0 ? selectedIndex : 0]?.result.id;
-    if (first) cardRefs.current.get(first)?.focus();
-  }, [rows, selectedIndex, setFocus]);
+  /**
+   * Focuses the card for a given result id, defaulting to the current
+   * selection. Taking the id explicitly keeps focus in step with a selection
+   * change that has not rendered yet.
+   */
+  const focusGrid = useCallback(
+    (resultId?: string | null) => {
+      setFocus('grid');
+      const id = resultId ?? rows[selectedIndex >= 0 ? selectedIndex : 0]?.result.id ?? null;
+      if (id) cardRefs.current.get(id)?.focus();
+    },
+    [rows, selectedIndex, setFocus],
+  );
 
   const moveSelection = useCallback(
-    (move: RowMove) => {
+    (move: RowMove, focusIt = false): string | null => {
       const total = rows.length;
       const next = moveCursor(selectedIndex, total, move, columns);
       const result = rows[next];
-      if (!result) return;
+      if (!result) return null;
       setSelectedId(result.result.id);
+      if (focusIt) focusGrid(result.result.id);
+      return result.result.id;
     },
-    [columns, rows, selectedIndex, setSelectedId],
+    [columns, focusGrid, rows, selectedIndex, setSelectedId],
   );
 
   const stepPreview = useCallback(
@@ -214,7 +255,9 @@ export function App() {
         hasKindToken: kindToken !== null,
         hasResults: rows.length > 0,
         hasSelection: selectedIndex >= 0,
-        previewOpen: preview !== null,
+        // Matches the render condition for the pane: a loading or failed
+        // preview is still an open pane that Escape has to close.
+        previewOpen: preview !== null || previewLoading || previewError !== null,
         queryLength: query.length,
       };
 
@@ -224,12 +267,7 @@ export function App() {
       }
 
       const action = resolveKey(context);
-      if (!action) {
-        if (event.key === 'Escape' && commandSuggestions.length > 0 && query.startsWith('/')) {
-          setQuery('');
-        }
-        return;
-      }
+      if (!action) return;
 
       switch (action.type) {
         case 'move-next':
@@ -237,8 +275,9 @@ export function App() {
         case 'move-row-next':
         case 'move-row-previous': {
           event.preventDefault();
-          moveSelection(action.type.replace('move-', '') as RowMove);
-          if (focus === 'grid') focusGrid();
+          // Moving from the field also hands focus to the grid, so Space previews
+          // and Tab can then leave it.
+          moveSelection(action.type.replace('move-', '') as RowMove, focus !== 'settings' && focus !== 'indexing');
           break;
         }
         case 'open': {
@@ -295,7 +334,7 @@ export function App() {
         }
         case 'focus-field': {
           event.preventDefault();
-          focusField();
+          selectField();
           break;
         }
         case 'focus-grid': {
@@ -324,8 +363,10 @@ export function App() {
             setSurface('search');
             return;
           }
+          // F9: close the suggestion list first. The half-typed command text is
+          // the user's work, so it survives until a second Escape.
           if (suggestionsOpen) {
-            setQuery('');
+            setDismissedQuery(query);
             return;
           }
           if (preview) {
@@ -345,15 +386,16 @@ export function App() {
       activeSuggestion,
       applySuggestion,
       closePreview,
-      commandSuggestions.length,
       focus,
-      focusField,
       focusGrid,
       kindCompletions.length,
       kindToken,
+      selectField,
       moveSelection,
       parsed.commandMode,
       preview,
+      previewError,
+      previewLoading,
       query,
       rows.length,
       runAction,
@@ -510,6 +552,7 @@ export function App() {
               query={query}
               folders={folders}
               parsedErrors={parsed.errors}
+              folderError={folderError}
               onQuery={setQuery}
             />
             <ActiveFilterChips query={query} onQuery={setQuery} />
@@ -559,7 +602,7 @@ export function App() {
               </span>
               <span className="foot-right">
                 <KeyboardIcon size={14} />
-                <span>↑↓ move · Enter open · ⌥Space preview · / commands</span>
+                <span>↑↓ move · ⌥←→ row · Enter open · ⌥Space preview · / commands</span>
               </span>
             </footer>
           </div>

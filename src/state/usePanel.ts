@@ -4,7 +4,7 @@ import type { Backend } from '../lib/backend';
 import { resolveBackend } from '../lib/backendRuntime';
 import type { CommandHost } from '../lib/commands';
 import type { PanelFocus } from '../lib/keyboard';
-import { parseQuery, toSearchRequest } from '../lib/query';
+import { parseQuery, resolveSearchRequest } from '../lib/query';
 import type {
   AppState,
   PreviewPayload,
@@ -129,31 +129,49 @@ export function usePanel() {
     return () => window.clearInterval(timer);
   }, [indexingBusy, modelsBusy, refreshState]);
 
+  // Only these change the outgoing request. Reading all of `appState` here made
+  // every 1200 ms index poll mint a new callback identity and re-issue a search
+  // that could not have returned anything different.
+  const resultsPerGroup = appState?.settings.resultsPerGroup;
+  // A poll that only advances progress counters must not look like a different
+  // library, so the folder list the search callback reads is keyed by identity
+  // rather than by array reference.
+  // A poll that only advances progress counters must not look like a different
+  // library, so the folder list the search callback closes over is rebuilt only
+  // when the set of folder identities actually changes.
+  // Content-derived key, recomputed cheaply every render, so the memo below
+  // keys on library identity instead of array identity.
+  const folderKey = (appState?.folders ?? [])
+    .map((folder) => `${folder.id}:${folder.path}`)
+    .join('|');
+  // Keyed on content, not reference: an index poll returns a new array every
+  // tick, and re-searching on a progress counter is the bug this avoids.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberate content key
+  const folders = useMemo(() => appState?.folders ?? [], [folderKey]);
+
   const parsed = useMemo(() => parseQuery(query), [query]);
 
   const requestSeq = useRef(0);
+  const previewSeq = useRef(0);
   const searchTimer = useRef<number | null>(null);
 
   const runSearch = useCallback(async () => {
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
     const local = parseQuery(query);
-    const isCommand = local.commandMode;
-    if (isCommand) {
+    if (local.commandMode) {
       setResponse(null);
       setSearchError(null);
       return;
     }
-    if (local.errors.length > 0) {
-      setSearchError(local.errors.join(' '));
-    } else {
-      setSearchError(null);
-    }
+    const resolved = resolveSearchRequest(local, {
+      limit: resultsPerGroup,
+      folders,
+    });
+    setSearchError(resolved.errors.length > 0 ? resolved.errors.join(' ') : null);
     setSearching(true);
     try {
-      const next = await backend.search(
-        toSearchRequest(local, { limit: appState?.settings.resultsPerGroup }),
-      );
+      const next = await backend.search(resolved.request);
       if (requestSeq.current !== seq) return;
       setResponse(next);
       setSelectedId((current) => {
@@ -168,7 +186,7 @@ export function usePanel() {
     } finally {
       if (requestSeq.current === seq) setSearching(false);
     }
-  }, [appState, backend, query]);
+  }, [backend, folders, query, resultsPerGroup]);
 
   // Debounced search. An empty query still searches so the panel can show the
   // freshly indexed library instead of a dead field.
@@ -183,6 +201,8 @@ export function usePanel() {
   }, [query, runSearch]);
 
   const closePreview = useCallback(() => {
+    // Bump the generation so an in-flight fetch cannot reopen a closed pane.
+    previewSeq.current += 1;
     setPreview(null);
     setPreviewError(null);
     setPreviewLoading(false);
@@ -190,16 +210,20 @@ export function usePanel() {
 
   const openPreview = useCallback(
     async (resultId: string) => {
+      const seq = previewSeq.current + 1;
+      previewSeq.current = seq;
       setPreviewLoading(true);
       setPreviewError(null);
       try {
         const payload = await backend.getPreview(resultId);
+        if (previewSeq.current !== seq) return;
         setPreview(payload);
       } catch (error) {
+        if (previewSeq.current !== seq) return;
         setPreview(null);
         setPreviewError(messageOf(error));
       } finally {
-        setPreviewLoading(false);
+        if (previewSeq.current === seq) setPreviewLoading(false);
       }
     },
     [backend],
@@ -212,16 +236,6 @@ export function usePanel() {
     }
     if (selectedId) void openPreview(selectedId);
   }, [closePreview, openPreview, preview, selectedId]);
-
-  const toggleBackpackVisible = useCallback(() => {
-    setAppState((current) => {
-      if (!current) return current;
-      return {
-        ...current,
-        settings: { ...current.settings, backpackEnabled: !current.settings.backpackEnabled },
-      };
-    });
-  }, []);
 
   const patchSettings = useCallback(
     async (patch: Partial<Settings>) => {
@@ -238,6 +252,12 @@ export function usePanel() {
     },
     [backend, notify, refreshState],
   );
+
+  const toggleBackpackVisible = useCallback(() => {
+    const next = !(appState?.settings.backpackEnabled ?? true);
+    // Routed through patchSettings so a later get_state refresh cannot discard it.
+    void patchSettings({ backpackEnabled: next });
+  }, [appState?.settings.backpackEnabled, patchSettings]);
 
   const addFoldersViaPicker = useCallback(async () => {
     try {

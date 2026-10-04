@@ -104,6 +104,12 @@ export function ResultPanel({
 
   return (
     <div className="panel-body">
+      {error ? (
+        <p className="panel-error" role="alert">
+          <AlertIcon size={14} />
+          {error}
+        </p>
+      ) : null}
       <p className="panel-count" aria-live="polite">
         {searching ? 'Searching…' : `${formatCount(total)} match${total === 1 ? '' : 'es'}`}
         {response && !response.semanticReady ? ' · lexical only' : ''}

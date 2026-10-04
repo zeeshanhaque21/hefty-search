@@ -33,13 +33,6 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, InferenceError> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// Hashes `bytes`.
-pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex(&hasher.finalize())
-}
-
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -47,11 +40,6 @@ fn hex(bytes: &[u8]) -> String {
         out.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap_or('0'));
     }
     out
-}
-
-/// True when `file` exists and its size matches the pinned length.
-pub(crate) fn size_matches(path: &Path, expected: u64) -> bool {
-    std::fs::metadata(path).map(|m| m.len() == expected).unwrap_or(false)
 }
 
 /// Verifies a cached file against its pinned digest, re-hashing even if the size already matches.

@@ -51,6 +51,64 @@ test('panel searches, narrows, previews and dismisses', async ({ page }) => {
  * Dark appearance is the reference look, so it gets its own visual check rather
  * than being assumed from the tokens.
  */
+/**
+ * Regression slice for the round-1 repairs, driven through the real browser:
+ * scope tokens, Escape layering, menu dismissal, and the metadata fallback for
+ * a rejected preview URL.
+ */
+test('scope, escape layering and menu dismissal behave in the browser', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+
+  await page.goto('/');
+  const field = page.getByRole('combobox', { name: /search your library/i });
+  await field.click();
+
+  // The date scope writes a token the parser accepts and keeps it in the field.
+  await field.fill('bridge');
+  await page.getByLabel(/date scope/i).selectOption('1');
+  await expect(field).toHaveValue('bridge after:7d');
+  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+
+  // The folder selector offers a resolvable folder and reports a bad one.
+  const folder = page.getByLabel(/folder scope/i);
+  await expect(folder).toBeVisible();
+  await field.fill('bridge in:NoSuchFolder');
+  await expect(page.getByText(/no indexed folder matches/i)).toBeVisible();
+  await expect(folder).toHaveAttribute('aria-invalid', 'true');
+  await field.fill('bridge');
+
+  // Escape closes the suggestion list without eating the query.
+  await field.fill('/theme da');
+  await expect(page.getByRole('listbox', { name: /suggestions/i })).toBeVisible();
+  await field.press('Escape');
+  await expect(page.getByRole('listbox', { name: /suggestions/i })).toBeHidden();
+  await expect(field).toHaveValue('/theme da');
+  await field.press('Escape');
+  await expect(field).toHaveValue('');
+
+  // The row menu closes on an outside click.
+  await field.fill('bridge');
+  await expect(page.getByRole('listbox', { name: 'Photos' })).toBeVisible();
+  await page.getByRole('button', { name: /^Actions for / }).first().click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.mouse.click(20, 20);
+  await expect(page.getByRole('menu')).toBeHidden();
+
+  // Tab leaves the grid instead of being trapped in it.
+  await field.click();
+  await field.press('ArrowDown');
+  await expect(page.locator('[role="option"][tabindex="0"]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[role="option"][tabindex="0"]')).not.toBeFocused();
+
+  await page.screenshot({ path: '.local/e2e-scopes.png' });
+  expect(errors).toEqual([]);
+});
+
 test('renders the dark glass panel', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');

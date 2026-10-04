@@ -7,6 +7,8 @@ interface ScopeBarProps {
   query: string;
   folders: readonly FolderSummary[];
   parsedErrors: readonly string[];
+  /** Why the typed `in:` token could not be resolved, if it could not. */
+  folderError: string | null;
   onQuery(next: string): void;
 }
 
@@ -24,7 +26,7 @@ const DATE_SCOPES: Array<{ label: string; from: string | null; to: string | null
  * Scopes are written back into the query text as `key:value` tokens so the
  * chips, the parser and the backend request can never disagree.
  */
-export function ScopeBar({ query, folders, parsedErrors, onQuery }: ScopeBarProps) {
+export function ScopeBar({ query, folders, parsedErrors, folderError, onQuery }: ScopeBarProps) {
   const kindToken = readFilterToken(query, 'kind');
   const sortToken = readFilterToken(query, 'sort');
   const folderToken = readFilterToken(query, 'folderTerm');
@@ -77,11 +79,13 @@ export function ScopeBar({ query, folders, parsedErrors, onQuery }: ScopeBarProp
           <select
             value={folderToken ?? ''}
             aria-label="Folder scope"
+            aria-invalid={folderError !== null}
             onChange={(event) => onQuery(setFilterToken(query, 'folderTerm', event.currentTarget.value || null))}
           >
             <option value="">All folders</option>
+            {/* The token carries the stable folder id; the path stays readable. */}
             {folders.map((folder) => (
-              <option key={folder.id} value={folder.path.split(/[\\/]/).pop() ?? folder.path}>
+              <option key={folder.id} value={folder.id}>
                 {folder.path}
               </option>
             ))}
@@ -121,6 +125,12 @@ export function ScopeBar({ query, folders, parsedErrors, onQuery }: ScopeBarProp
           </select>
         </label>
       </div>
+
+      {folderError ? (
+        <p className="scopes-error" role="alert">
+          {folderError}
+        </p>
+      ) : null}
 
       {parsedErrors.length > 0 ? (
         <p className="scopes-error" role="status">

@@ -7,13 +7,12 @@
  * looking wrong answer.
  */
 
-import type { FileKind, SearchRequest, SortMode } from './types';
+import type { FileKind, FolderSummary, SearchRequest, SortMode } from './types';
 import { FILE_KINDS, SORT_MODES } from './types';
 
 export interface QueryFilter {
   kind?: FileKind;
   sort?: SortMode;
-  folderId?: string;
   folderTerm?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -171,7 +170,7 @@ function endOfMonthIso(iso: string): string | null {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)).toISOString();
 }
 
-export function parseQuery(raw: string, options: { now?: number; folderId?: string } = {}): ParsedQuery {
+export function parseQuery(raw: string, options: { now?: number } = {}): ParsedQuery {
   const now = options.now ?? Date.now();
   const filters: QueryFilter = {};
   const errors: string[] = [];
@@ -203,8 +202,9 @@ export function parseQuery(raw: string, options: { now?: number; folderId?: stri
       case 'in':
       case 'folder': {
         if (value) {
+          // The term is resolved later against the folders in AppState, so the
+          // parser never has to guess an id.
           filters.folderTerm = value;
-          filters.folderId = options.folderId;
         } else {
           errors.push('in: needs a folder name or id.');
         }
@@ -247,21 +247,85 @@ export function parseQuery(raw: string, options: { now?: number; folderId?: stri
   };
 }
 
+function folderBasename(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+export interface ResolveOptions extends Partial<SearchRequest> {
+  /** Exactly the folders present in the current AppState. */
+  folders?: readonly FolderSummary[];
+}
+
+export interface ResolvedSearch {
+  request: SearchRequest;
+  /** Messages to surface; a folder that cannot be resolved lands here. */
+  errors: string[];
+}
+
 /**
- * Turns the parsed query into the backend request. `extra` supplies defaults
- * such as the configured per-kind limit; an explicit `limit:` token wins.
+ * Resolves a typed folder term to an existing folder id.
+ *
+ * Matching order is exact id, exact path, then basename. A basename that matches
+ * more than one selected folder is ambiguous and is refused rather than guessed,
+ * because guessing would silently search the wrong library.
  */
-export function toSearchRequest(parsed: ParsedQuery, extra: Partial<SearchRequest> = {}): SearchRequest {
+export function resolveFolderId(
+  term: string,
+  folders: readonly FolderSummary[],
+): { folderId: string | null; error: string | null } {
+  const needle = term.trim();
+  if (!needle) return { folderId: null, error: 'in: needs a folder name or id.' };
+  if (folders.length === 0) {
+    return { folderId: null, error: `No folders are indexed yet, so in:${needle} matches nothing.` };
+  }
+
+  const byId = folders.find((folder) => folder.id === needle);
+  if (byId) return { folderId: byId.id, error: null };
+
+  const lower = needle.toLowerCase();
+  const byPath = folders.filter(
+    (folder) => folder.path.toLowerCase() === lower || folder.path.toLowerCase().endsWith(`/${lower}`),
+  );
+  if (byPath.length === 1 && byPath[0]) return { folderId: byPath[0].id, error: null };
+  if (byPath.length > 1) {
+    return { folderId: null, error: `in:${needle} matches more than one indexed folder. Pick one from the folder list.` };
+  }
+
+  const byName = folders.filter((folder) => folderBasename(folder.path).toLowerCase() === lower);
+  if (byName.length === 1 && byName[0]) return { folderId: byName[0].id, error: null };
+  if (byName.length > 1) {
+    return { folderId: null, error: `in:${needle} matches more than one indexed folder. Pick one from the folder list.` };
+  }
+
+  return { folderId: null, error: `No indexed folder matches in:${needle}. Choose a folder from the list.` };
+}
+
+/**
+ * Turns a parsed query into the backend request plus any resolution errors.
+ * `options` supplies defaults such as the configured per-kind limit; an explicit
+ * `limit:` token still wins.
+ */
+export function resolveSearchRequest(parsed: ParsedQuery, options: ResolveOptions = {}): ResolvedSearch {
+  const { folders = [], ...defaults } = options;
   const filters = parsed.filters;
-  const request: SearchRequest = { ...extra, query: parsed.text };
+  const request: SearchRequest = { ...defaults, query: parsed.text };
   if (filters.kind) request.kind = filters.kind;
   if (filters.sort) request.sort = filters.sort;
-  if (filters.folderId) request.folderId = filters.folderId;
   if (filters.dateFrom) request.dateFrom = filters.dateFrom;
   if (filters.dateTo) request.dateTo = filters.dateTo;
   if (filters.limit) request.limit = filters.limit;
-  return request;
+
+  const errors = [...parsed.errors];
+  if (filters.folderTerm !== undefined) {
+    const resolved = resolveFolderId(filters.folderTerm, folders);
+    // An unresolved folder must not widen the search to the whole library.
+    if (resolved.folderId) request.folderId = resolved.folderId;
+    else if (resolved.error) errors.push(resolved.error);
+  }
+  return { request, errors };
 }
+
 
 /** Aliases the scope controls use when they write tokens into the query text. */
 const TOKEN_KEY: Record<string, string[]> = {
@@ -280,11 +344,26 @@ function stripToken(text: string, keys: readonly string[]): string {
 
 export type FilterSlot = keyof typeof TOKEN_KEY;
 
+/**
+ * The single canonical spelling written for each slot. Writing `slot:value`
+ * instead of these is what produced `folderTerm:`/`dateFrom:` tokens the parser
+ * did not recognise, so the writer and the parser must share one table.
+ */
+const CANONICAL_KEY: Record<string, string> = {
+  kind: 'type',
+  sort: 'sort',
+  folderTerm: 'in',
+  dateFrom: 'after',
+  dateTo: 'before',
+  limit: 'limit',
+};
+
 /** Replaces or removes the token that owns a filter slot, keeping the text canonical. */
 export function setFilterToken(text: string, slot: FilterSlot, value: string | null): string {
   const base = stripToken(text, TOKEN_KEY[slot] ?? [slot]);
   if (value === null || value === '') return base;
-  return base ? `${base} ${slot}:${value}` : `${slot}:${value}`;
+  const key = CANONICAL_KEY[slot] ?? slot;
+  return base ? `${base} ${key}:${value}` : `${key}:${value}`;
 }
 
 /** Current raw token text for a slot, e.g. `photo` for `type:photo`. */

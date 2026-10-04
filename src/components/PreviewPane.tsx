@@ -7,6 +7,7 @@ import {
   shortenName,
 } from '../lib/format';
 import { KIND_SINGULAR } from '../lib/query';
+import { rejectionMessage, vetPreviewUrl } from '../lib/previewUrl';
 import { AlertIcon, CloseIcon, KeyboardIcon } from './Icons';
 import { Thumb } from './Thumb';
 
@@ -53,13 +54,18 @@ export function PreviewPane({ preview, loading, error, onClose, onNext, onPrevio
 
     if (!preview) return null;
 
-    const media = preview.localUrl ? (
+    // F8: the URL is vetted before it reaches a media element. A rejected URL
+    // falls back to metadata plus a reason, never to an unvetted src.
+    const verdict = vetPreviewUrl(preview.localUrl);
+    const mediaUrl = verdict.ok ? verdict.url : null;
+
+    const media = mediaUrl ? (
       preview.kind === 'photo' ? (
-        <img className="preview-image" src={preview.localUrl} alt={preview.name} />
+        <img className="preview-image" src={mediaUrl} alt={preview.name} />
       ) : preview.kind === 'video' ? (
-        <video className="preview-video" src={preview.localUrl} controls preload="metadata" />
+        <video className="preview-video" src={mediaUrl} controls preload="metadata" />
       ) : preview.kind === 'audio' ? (
-        <audio className="preview-audio" src={preview.localUrl} controls preload="metadata" />
+        <audio className="preview-audio" src={mediaUrl} controls preload="metadata" />
       ) : null
     ) : null;
 
@@ -68,9 +74,13 @@ export function PreviewPane({ preview, loading, error, onClose, onNext, onPrevio
         {media ??
           (preview.kind === 'audio' || preview.kind === 'video' ? (
             <div className="preview-thumb-wrap">
-              <Thumb kind={preview.kind} url={preview.localUrl} alt={preview.name} rounded={14} />
+              <Thumb kind={preview.kind} url={mediaUrl ?? undefined} alt={preview.name} rounded={14} />
             </div>
           ) : null)}
+
+        {verdict.ok ? null : (
+          <p className="preview-note">{rejectionMessage(verdict.reason)}</p>
+        )}
 
         {preview.text && preview.textKind !== 'none' ? (
           <div className="preview-text">

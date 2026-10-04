@@ -6,6 +6,7 @@ target/
 .local/
 .venv/
 models/
+!scripts/models/
 reference-app/
 docs/references/
 *.dmg

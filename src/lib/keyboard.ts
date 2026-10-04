@@ -58,7 +58,7 @@ const ARROWS: Record<string, KeyAction['type'] | undefined> = {
 };
 
 export function resolveKey(context: KeyContext): KeyAction | null {
-  const { key, meta, alt, shift } = context;
+  const { key, meta, alt } = context;
 
   if (meta && key === ',') return { type: 'open-settings' };
   if (meta && key === 'Backspace' && context.focus === 'field') return { type: 'clear' };
@@ -79,7 +79,13 @@ export function resolveKey(context: KeyContext): KeyAction | null {
   if (context.focus === 'grid') {
     if (key === ' ') return { type: 'preview-toggle' };
     if (key === 'Enter') return { type: 'open' };
-    if (key === 'Tab') return shift ? { type: 'move-row-previous' } : { type: 'move-row-next' };
+    // Tab is left to the browser so focus can leave the grid. Row jumps in the
+    // grid use the modifier bindings, same as the field.
+    if (alt && (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft')) {
+      return key === 'ArrowDown' || key === 'ArrowRight'
+        ? { type: 'move-row-next' }
+        : { type: 'move-row-previous' };
+    }
     if (key === '/') return { type: 'focus-field' };
     if (arrow) {
       if (context.previewOpen && (key === 'ArrowRight' || key === 'ArrowLeft')) {
@@ -116,9 +122,10 @@ export function shortcutLabels(isMac: boolean): Array<{ keys: string; action: st
   const alt = isMac ? '⌥' : 'Alt';
   return [
     { keys: '↑↓←→', action: 'Move' },
+    { keys: `${alt} ←→`, action: 'Jump row' },
     { keys: 'Enter', action: 'Open' },
     { keys: `${alt} Space`, action: 'Preview' },
-    { keys: 'Tab', action: 'Complete kind' },
+    { keys: 'Tab', action: 'Complete kind / move focus' },
     { keys: 'Esc', action: 'Dismiss' },
     { keys: `${cmd} ,`, action: 'Settings' },
     { keys: '/', action: 'Commands' },

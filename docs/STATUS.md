@@ -8,7 +8,7 @@ The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Three Space Bunny builders are active in one leased worktree with disjoint ownership.
 The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
-The UI builder is repairing the nine reviewed defects with regression coverage.
+The UI builder reports the nine reviewed defects fixed with regression coverage; coordinator development and browser checks passed, and fresh independent re-review is pending.
 
 The first source-independent Muse review is saved in docs/reviews/000-contract-review.md.
 The coordinator tightened contracts and acceptance criteria in response; source/runtime conformance remains pending.
@@ -20,9 +20,9 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | Development checks green; independent review FAIL; repairs active | Space Bunny UI |
+| Frontend and desktop search UX | Repair checks green: 141 tests and four browser tests; fresh re-review pending | Space Bunny UI / Muse critic |
 | Tauri backend and encrypted index | Initial handoff compile-unverified; compile repairs and real fixture smoke active | Space Bunny backend |
-| Portable local inference and verified model setup | In progress | Space Bunny inference |
+| Portable local inference and verified model setup | Real model smoke and integrity checks reported; independent verification pending | Space Bunny inference / Muse critic |
 | Integration and native macOS validation | Pending first working slice | Coordinator |
 | Audio/video and remaining feature parity | Pending core slice | Subsequent builders |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
@@ -38,6 +38,13 @@ The worker is repairing known compilation defects and must produce a real select
 The verification runner now uses the backend's actual HEFTY_INDEX_DIR and HEFTY_MODEL_ROOT environment names, with a passing environment-isolation unit test.
 The evidence boundary and repair assignment are recorded in docs/verification/004-backend-handoff.md.
 
+## Inference handoff
+
+The inference builder reports a compiling crate, real CPU inference, 33 unit/preprocessing tests, seven model tests, and verified public model downloads.
+Its measured Rust/Python preprocessing agreement and integrity results await independent verification.
+The handoff and limits are recorded in docs/verification/006-inference-handoff.md.
+This is not yet a native semantic-search pass.
+
 ## Frontend gate and independent review
 
 The coordinator ran typecheck, lint, 93 unit/component tests, and the web build successfully.
@@ -45,7 +52,9 @@ Exact results are saved in docs/verification/gate-20261004T090129Z.json.
 These checks exercise the frontend and synthetic fixture seam, not native indexing or semantic search.
 Fresh Muse review is saved in docs/reviews/001-ui-review.md and independently reran the same 93 tests successfully.
 The review found broken folder/date scope wiring, stale preview responses, poll-triggered searches, and six smaller interaction/hardening defects.
-Space Bunny is reproducing and repairing all nine findings; fresh re-review remains required.
+Space Bunny returned repairs for all nine findings; fresh re-review remains required.
+The completed repair handoff subsequently passed coordinator-run typecheck, lint, 141 unit/component tests, web build, and four browser E2E tests after a representative single-test run.
+The executed count differs from the builder's reported 142; the observed count and limits are recorded in docs/verification/005-ui-repair-gate.md.
 Available public reference captures do not match the current opaque browser panel, so visual fidelity remains failed rather than passed.
 The frontend CI workflow checks type safety, lint, tests, and web build only; it does not prove desktop or semantic behavior.
 The first CI run on WIP commit 71cc194 failed on scope regression-test type errors during the active repair round.
