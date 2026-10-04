@@ -30,6 +30,16 @@ These are complementary helper, browser, and serialization boundaries, not a con
 Original selected-source hashes remain unchanged.
 The generated fixture manifest's single fourteen-second duration does not describe the WAV, whose measured duration is 8.761438 seconds.
 
+## Browser captures
+
+Real MP4/WAV decoding with visibly synthetic metadata, not native playback or reference parity.
+
+![Settled browser video occurrence at seven seconds](https://github.com/zeeshanhaque21/hefty-search/blob/d49171dd5f8415e1de0b73bf097c216d39676646/docs/evidence/browser-media/video-occurrence.png?raw=true)
+
+![Compact 720 by 460 browser media preview](https://github.com/zeeshanhaque21/hefty-search/blob/d49171dd5f8415e1de0b73bf097c216d39676646/docs/evidence/browser-media/compact-720x460.png?raw=true)
+
+![Browser audio playback after a real user click](https://github.com/zeeshanhaque21/hefty-search/blob/d49171dd5f8415e1de0b73bf097c216d39676646/docs/evidence/browser-media/audio-user-playback.png?raw=true)
+
 ## Active work and current CI
 
 Production protocol admission is now acquired before spawn, with coordinator burst/capacity checks passing.
