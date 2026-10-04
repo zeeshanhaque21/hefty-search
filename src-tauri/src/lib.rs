@@ -25,13 +25,27 @@ use error::{ErrorKind, HeftyError, Result};
 use state::AppState;
 use tauri::Manager;
 
+/// The approved, unique application identifier.
+///
+/// Single source of truth for this app's on-disk and OS-level identity. It must
+/// match `identifier` in `tauri.conf.json`, which Tauri uses for the bundle id,
+/// the macOS application identity, and the preferences domain; the drift test in
+/// `tests/namespace.rs` asserts the two cannot diverge.
+///
+/// It deliberately does NOT reuse the reference application's identifier or data
+/// namespace: sharing either would let this app read, overwrite, or decrypt an
+/// index it does not own.
+pub const APP_IDENTIFIER: &str = "com.zeeshanhaque.heftysearch";
+
 /// Where the index and models live.
 ///
 /// Kept under the app data directory rather than beside the executable, so a
-/// read-only install location is not required.
+/// read-only install location is not required. The directory is named after
+/// `APP_IDENTIFIER` so this app can never collide with, or read, another
+/// application's data directory.
 pub fn default_index_dir() -> std::path::PathBuf {
     let base = dirs_next::data_dir().unwrap_or_else(std::env::temp_dir);
-    base.join("HeftySearch")
+    base.join(APP_IDENTIFIER)
 }
 
 pub fn default_model_root() -> std::path::PathBuf {

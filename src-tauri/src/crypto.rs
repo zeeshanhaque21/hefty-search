@@ -17,8 +17,26 @@ use std::sync::Arc;
 
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
-const KEYCHAIN_SERVICE: &str = "com.heftysearch.index";
 const KEYCHAIN_ACCOUNT: &str = "index-master-key-v1";
+
+/// The OS keychain service this app's index key is stored under.
+///
+/// Derived from `APP_IDENTIFIER` so the namespace has exactly one definition and
+/// cannot drift from the bundle identifier. It must never equal another
+/// application's service: a shared service name would let this app overwrite or
+/// read a key store entry it does not own.
+fn keychain_service() -> String {
+    format!("{}.index", crate::APP_IDENTIFIER)
+}
+
+/// The keychain service, exposed as a pure constant for the namespace tests.
+///
+/// Returns a string and opens nothing: no keyring entry is constructed and the
+/// OS key store is not touched.
+#[doc(hidden)]
+pub fn keychain_service_for_tests() -> String {
+    keychain_service()
+}
 
 /// A 256-bit key with an opaque handle that never reveals key bytes.
 #[derive(Clone)]
@@ -171,7 +189,7 @@ impl OsKeychainProvider {
 }
 
 fn keychain_entry() -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).map_err(|e| {
+    keyring::Entry::new(&keychain_service(), KEYCHAIN_ACCOUNT).map_err(|e| {
         HeftyError::new(
             ErrorKind::Keychain,
             "Hefty Search could not open the system key store",
