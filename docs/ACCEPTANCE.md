@@ -7,6 +7,9 @@ Include a photo with a labelled visual subject, a screenshot-like image containi
 Record expected source ids and phrases before indexing.
 The delivered native app must index these files and return a real semantic photo result, an OCR-content result, and document/invoice results.
 Mock UI data is useful for component tests but is not end-to-end proof.
+At least one semantic query must describe visible content absent from the filename and extracted text.
+Record the real loaded model identity, applied retrieval lane, and candidate scoring for that query.
+A semanticReady flag alone is not acceptance evidence.
 
 ## Privacy and safety
 
@@ -17,6 +20,7 @@ Selected roots constrain indexing, previews, and result actions.
 Source checksums remain unchanged after indexing, search, preview, and Backpack operations.
 An intentional rename must be explicit, confined to the indexed parent, collision-safe, and reflected in the index.
 Persistent index files must not contain fixture paths or unique document phrases in plaintext.
+Inspect persistent SQLite files, WAL/SHM where relevant, vector/job sidecars, caches, and application logs, not only the primary database.
 Authenticated ciphertext corruption must produce an actionable failure.
 Face registration, screenshot permissions, and deletion require explicit user actions.
 
@@ -27,6 +31,7 @@ An interrupted file job is re-queued without duplicating finished records.
 Pause stops taking new work and finishes or checkpoints the current bounded unit.
 External changes and deletions invalidate stale results.
 Folder removal never deletes originals or separately selected nested folders.
+Test nested selected roots, symlink escapes, Unicode paths, case collisions, path traversal, and Windows-invalid rename names on the portable validation layer.
 Unsupported formats, unreadable files, missing models, and invalid model outputs are visible and recoverable.
 
 ## Interface

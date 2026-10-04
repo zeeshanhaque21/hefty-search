@@ -1,0 +1,15 @@
+{
+  "localPath": ".local/fixtures/library/visual-003.jpg",
+  "source": "https://images-assets.nasa.gov/image/as17-148-22727/as17-148-22727~medium.jpg",
+  "catalog": "https://images-api.nasa.gov/search?q=AS17-148-22727&media_type=image&page_size=3",
+  "credit": "NASA, Apollo 17, AS17-148-22727, 1972-12-07",
+  "purpose": "Local verification fixture only; not application branding or redistributed app content.",
+  "sha256": "a68408d781f529434e210cf261c43fb529754659e300bbc9385a71441ecc0a83",
+  "hashSource": "Computed from the downloaded file; not a NASA-published checksum.",
+  "bytes": 181294,
+  "dimensions": [1280, 1280],
+  "visuallyInspected": true,
+  "expectedQuery": "a blue planet viewed from space with swirling white clouds",
+  "expectedFile": "visual-003.jpg",
+  "acceptance": "Real visual inference must rank this photograph ahead of geometric distractors; the query words are absent from its neutral filename. Record lexical-only baseline and actual inference evidence."
+}
