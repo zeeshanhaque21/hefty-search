@@ -7,7 +7,7 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport and downloader reviews are rate-limited, with no verdict or reset time available.
-Disjoint Space Bunny visual-panel and media-extraction builds continue.
+Disjoint Space Bunny visual-panel and backend media-search builds continue.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -30,7 +30,8 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Portable local inference and verified model setup | Independent core PASS; download hardening green in builder checks; fresh critic rate-limited | Muse download critic |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
-| Audio/video extraction | Real ASR/frame extraction reported; default frame-lifetime repair active; critic blocked | Space Bunny media |
+| Audio/video extraction | Coordinator: 79 unit + 12 real-fixture + one doc test green; frame lifetime fixed; Muse blocked | Coordinator / blocked Muse critic |
+| Timestamped media indexing/search | Actual audio/video backend integration active; player seek and packaging pending | Space Bunny backend |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -48,6 +49,7 @@ That hypothesis subsequently reproduced a real panic and passed a root-fix regre
 WIP 80da005 includes the subsequent in-progress OCR tests; the historical coordinator 161/14/6 pass does not claim those new tests are green.
 The subsequent neutral-image OCR repair passed coordinator representative and full suites, as recorded in docs/verification/020-neutral-image-ocr.md.
 The media extraction handoff and current frame-lifetime repair are recorded in docs/verification/022-media-extraction-handoff.md.
+The frame-lifetime repair subsequently passed coordinator checks with actual extraction and unchanged fixture hashes; evidence and backend integration boundaries are in docs/verification/023-media-frame-lifetime.md.
 
 ## Backend handoff
 

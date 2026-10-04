@@ -79,6 +79,17 @@ pub struct VideoFrame {
 }
 
 /// Frame sampling plus speech from a video source.
+///
+/// # Frame lifetime
+///
+/// Without [`crate::MediaEngineConfig::with_frame_output_dir`] the sampled frames
+/// live in a directory this result owns. [`VideoFrame::path`] stays readable for
+/// as long as this value is alive, so a caller can embed the frames directly, and
+/// the directory is removed when the last clone is dropped. Every clone shares one
+/// lease, so holding a clone keeps the frames on disk.
+///
+/// With `with_frame_output_dir` the frames live in that directory instead, which
+/// this type never removes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoExtraction {
@@ -96,6 +107,12 @@ pub struct VideoExtraction {
     pub audio: Option<AudioExtraction>,
     /// Sampled frames in ascending time order.
     pub frames: Vec<VideoFrame>,
+    /// Lease over engine-owned frame files. `None` when the frames were written to
+    /// a caller-owned durable directory.
+    ///
+    /// Never serialized: it is process-local filesystem ownership, not data.
+    #[serde(skip, default)]
+    pub(crate) lease: Option<std::sync::Arc<crate::lease::FrameLease>>,
 }
 
 /// Container and stream layout, read without decoding.
@@ -147,6 +164,61 @@ mod tests {
         assert!(!json.contains("secret"));
         assert!(json.contains("frame-000.jpg"));
         assert!(json.contains("\"timestampSeconds\":2.0"));
+    }
+
+    /// Build a minimal result carrying a lease, for serialization tests.
+    fn sample_result() -> VideoExtraction {
+        VideoExtraction {
+            source: MediaSource {
+                file_name: "clip.mp4".to_owned(),
+                byte_len: 100,
+                sha256: "ab".repeat(32),
+            },
+            duration_seconds: 14.0,
+            width: Some(720),
+            height: Some(720),
+            frame_rate: Some(10.0),
+            audio: None,
+            frames: vec![VideoFrame {
+                index: 0,
+                timestamp_seconds: 0.0,
+                file_name: "frame-0000.jpg".to_owned(),
+                byte_len: 1024,
+                path: std::path::PathBuf::from("/private/frames-1-0/frame-0000.jpg"),
+            }],
+            lease: None,
+        }
+    }
+
+    #[test]
+    fn video_extraction_serialization_omits_the_lease_and_the_path() {
+        let json = serde_json::to_string(&sample_result()).unwrap();
+        assert!(
+            !json.contains("lease"),
+            "lease leaked into serialized data: {json}"
+        );
+        assert!(!json.contains("/private/"), "absolute path leaked: {json}");
+        assert!(json.contains("\"timestampSeconds\":0.0"));
+    }
+
+    #[test]
+    fn a_deserialized_result_carries_no_lease_and_no_frame_paths() {
+        let json = serde_json::to_string(&sample_result()).unwrap();
+        let back: VideoExtraction = serde_json::from_str(&json).unwrap();
+        assert!(
+            back.lease.is_none(),
+            "deserializing must not conjure a lease"
+        );
+        // Fields that cross the wire round-trip exactly.
+        assert_eq!(back.frames[0].file_name, "frame-0000.jpg");
+        assert_eq!(back.frames[0].byte_len, 1024);
+        assert_eq!(back.duration_seconds, 14.0);
+        // A frame path is only meaningful in the process that owns the lease, so
+        // it must not survive the wire.
+        assert!(
+            back.frames[0].path.as_os_str().is_empty(),
+            "a frame path appeared on a result that owns no lease"
+        );
     }
 
     #[test]

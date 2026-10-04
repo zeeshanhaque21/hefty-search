@@ -169,6 +169,8 @@ describe('F3 index polling must not re-issue search', () => {
     const { user } = await boot(backend);
     await waitFor(() => expect(search.mock.calls.length).toBe(1));
 
+    // Settings lives inside the collapsed filter row.
+    await user.click(screen.getByRole('button', { name: /show filters/i }));
     await user.click(screen.getByRole('button', { name: /^settings$/i }));
     const limit = await screen.findByLabelText(/results per kind/i);
     fireEvent.change(limit, { target: { value: '6' } });

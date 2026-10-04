@@ -1,9 +1,10 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
 import type { SearchResponse, SearchResult } from '../lib/types';
 import type { ResultGroup } from '../lib/results';
 import { KIND_LABELS } from '../lib/query';
-import { formatCount } from '../lib/format';
 import { ResultCard, type RowAction } from './ResultCard';
-import { AlertIcon, SearchIcon } from './Icons';
+import { AlertIcon, ChevronRightIcon, SearchIcon } from './Icons';
 
 interface ResultPanelProps {
   groups: readonly ResultGroup[];
@@ -25,6 +26,102 @@ interface ResultPanelProps {
   onChooseFolders(): void;
   registerCard(id: string, node: HTMLButtonElement | null): void;
   emptySlot?: React.ReactNode;
+}
+
+/**
+ * One kind's results as a horizontal strip.
+ *
+ * The reference lays six square thumbnails side by side and lets the row scroll,
+ * so the row is a single tab stop reached through the cards themselves. The
+ * chevron is a real control that advances the strip one card, not decoration: it
+ * is only rendered while there is more to the right, and it disappears at the
+ * end so it can never sit there promising something it cannot do.
+ */
+function ResultStrip({
+  group,
+  selectedId,
+  renamingId,
+  onSelect,
+  onAction,
+  onBeginRename,
+  onRename,
+  onRenameCancel,
+  onAddToBackpack,
+  registerCard,
+}: {
+  group: ResultGroup;
+  selectedId: string | null;
+  renamingId: string | null;
+  onSelect(id: string): void;
+  onAction(action: RowAction, result: SearchResult): void;
+  onBeginRename(resultId: string): void;
+  onRename(resultId: string, value: string): void;
+  onRenameCancel(): void;
+  onAddToBackpack(result: SearchResult): void;
+  registerCard(id: string, node: HTMLButtonElement | null): void;
+}) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState(false);
+
+  // Measured rather than assumed: jsdom and a single-result row both report no
+  // overflow, and a chevron that cannot scroll anything must not be offered.
+  const measure = useCallback(() => {
+    const node = rowRef.current;
+    if (!node) return;
+    setMore(node.scrollWidth - node.clientWidth - node.scrollLeft > 4);
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const node = rowRef.current;
+    if (!node) return undefined;
+    node.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      node.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure, group.items.length]);
+
+  const advance = () => {
+    const node = rowRef.current;
+    if (!node) return;
+    const first = node.firstElementChild as HTMLElement | null;
+    const step = first ? first.offsetWidth + 8 : node.clientWidth;
+    node.scrollBy({ left: step, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="strip">
+      <div className="group-row" role="listbox" aria-label={KIND_LABELS[group.kind]} ref={rowRef}>
+        {group.items.map((result) => (
+          <ResultCard
+            key={result.id}
+            result={result}
+            selected={result.id === selectedId}
+            renaming={result.id === renamingId}
+            onSelect={() => onSelect(result.id)}
+            onAction={(action) => onAction(action, result)}
+            onBeginRename={() => onBeginRename(result.id)}
+            onRename={(value) => onRename(result.id, value)}
+            onRenameCancel={onRenameCancel}
+            onAddToBackpack={() => onAddToBackpack(result)}
+            registerRef={(node) => registerCard(result.id, node)}
+          />
+        ))}
+      </div>
+      {more ? (
+        <button
+          type="button"
+          className="strip-more"
+          aria-label={`Scroll ${KIND_LABELS[group.kind]} results right`}
+          onClick={advance}
+        >
+          <ChevronRightIcon size={16} />
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export function ResultPanel({
@@ -100,8 +197,6 @@ export function ResultPanel({
     );
   }
 
-  const total = response?.total ?? 0;
-
   return (
     <div className="panel-body">
       {error ? (
@@ -110,30 +205,21 @@ export function ResultPanel({
           {error}
         </p>
       ) : null}
-      <p className="panel-count" aria-live="polite">
-        {searching ? 'Searching…' : `${formatCount(total)} match${total === 1 ? '' : 'es'}`}
-        {response && !response.semanticReady ? ' · lexical only' : ''}
-      </p>
       {groups.map((group) => (
         <section className="group" key={group.kind} aria-label={KIND_LABELS[group.kind]}>
           <h2 className="group-label">{KIND_LABELS[group.kind]}</h2>
-          <div className="group-row" role="listbox" aria-label={KIND_LABELS[group.kind]}>
-            {group.items.map((result) => (
-              <ResultCard
-                key={result.id}
-                result={result}
-                selected={result.id === selectedId}
-                renaming={result.id === renamingId}
-                onSelect={() => onSelect(result.id)}
-                onAction={(action) => onAction(action, result)}
-                onBeginRename={() => onBeginRename(result.id)}
-                onRename={(value) => onRename(result.id, value)}
-                onRenameCancel={onRenameCancel}
-                onAddToBackpack={() => onAddToBackpack(result)}
-                registerRef={(node) => registerCard(result.id, node)}
-              />
-            ))}
-          </div>
+          <ResultStrip
+            group={group}
+            selectedId={selectedId}
+            renamingId={renamingId}
+            onSelect={onSelect}
+            onAction={onAction}
+            onBeginRename={onBeginRename}
+            onRename={onRename}
+            onRenameCancel={onRenameCancel}
+            onAddToBackpack={onAddToBackpack}
+            registerCard={registerCard}
+          />
         </section>
       ))}
       {response && response.warnings.length > 0 ? (

@@ -6,7 +6,6 @@ import { CloseIcon } from './Icons';
 interface ScopeBarProps {
   query: string;
   folders: readonly FolderSummary[];
-  parsedErrors: readonly string[];
   /** Why the typed `in:` token could not be resolved, if it could not. */
   folderError: string | null;
   onQuery(next: string): void;
@@ -25,8 +24,12 @@ const DATE_SCOPES: Array<{ label: string; from: string | null; to: string | null
 /**
  * Scopes are written back into the query text as `key:value` tokens so the
  * chips, the parser and the backend request can never disagree.
+ *
+ * The row itself is collapsed by default because the reference panel's resting
+ * state carries no scope chrome. It stays a plain region so the select controls
+ * keep their own accessible names and the typed-token path is unaffected.
  */
-export function ScopeBar({ query, folders, parsedErrors, folderError, onQuery }: ScopeBarProps) {
+export function ScopeBar({ query, folders, folderError, onQuery }: ScopeBarProps) {
   const kindToken = readFilterToken(query, 'kind');
   const sortToken = readFilterToken(query, 'sort');
   const folderToken = readFilterToken(query, 'folderTerm');
@@ -126,17 +129,11 @@ export function ScopeBar({ query, folders, parsedErrors, folderError, onQuery }:
         </label>
       </div>
 
-      {folderError ? (
-        <p className="scopes-error" role="alert">
-          {folderError}
-        </p>
-      ) : null}
-
-      {parsedErrors.length > 0 ? (
-        <p className="scopes-error" role="status">
-          {parsedErrors.join(' ')}
-        </p>
-      ) : null}
+      {/*
+        Scope errors are not rendered here. The row is collapsed at rest, and a
+        refusal must never be hidden behind a disclosure, so App owns the alerts
+        and keeps them outside this region. `folderError` still flags the select.
+      */}
     </div>
   );
 }

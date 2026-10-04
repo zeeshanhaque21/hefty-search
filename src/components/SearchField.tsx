@@ -1,10 +1,8 @@
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef } from 'react';
 
 import { ClearIcon, FolderPlusIcon, ScanIcon, SearchIcon } from './Icons';
 
 interface SearchFieldProps {
-  /** Panel-level controls rendered on the right of the pill. */
-  extraActions?: ReactNode;
   value: string;
   caret: number;
   busy: boolean;
@@ -13,14 +11,20 @@ interface SearchFieldProps {
   onClear(): void;
   onSubmit(): void;
   onImageSearch(): void;
-  onAddFolders(): void;
+  /** The folder control opens the collapsed filter row rather than adding a folder. */
+  onToggleFilters(): void;
+  filtersOpen: boolean;
   kindToken: { key: string; value: string } | null;
   kindCompletions: string[];
 }
 
+/**
+ * The pill itself. The reference keeps it to a search icon, the query and three
+ * compact controls on the right, so every other control lives in the filter row
+ * the third one opens.
+ */
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
   {
-    extraActions,
     value,
     busy,
     onChange,
@@ -28,7 +32,8 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
     onClear,
     onSubmit,
     onImageSearch,
-    onAddFolders,
+    onToggleFilters,
+    filtersOpen,
     kindToken,
     kindCompletions,
   },
@@ -45,7 +50,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
         onSubmit();
       }}
     >
-      <SearchIcon size={19} className="pill-lead" />
+      <SearchIcon size={18} className="pill-lead" />
 
       <div className="pill-field">
         <input
@@ -80,7 +85,6 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
       </div>
 
       <div className="pill-actions">
-        {extraActions}
         {showClear ? (
           <button type="button" className="pill-button" aria-label="Clear search" onClick={onClear}>
             <ClearIcon size={17} />
@@ -93,16 +97,21 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
           title="Search by image"
           onClick={onImageSearch}
         >
-          <ScanIcon size={18} />
+          <ScanIcon size={17} />
         </button>
         <button
           type="button"
           className="pill-button"
-          aria-label="Add folders to the index"
-          title="Add folders"
-          onClick={onAddFolders}
+          aria-label={filtersOpen ? 'Hide filters' : 'Show filters'}
+          aria-expanded={filtersOpen}
+          aria-controls="panel-filters"
+          title="Filters"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleFilters();
+          }}
         >
-          <FolderPlusIcon size={18} />
+          <FolderPlusIcon size={17} />
         </button>
       </div>
     </form>

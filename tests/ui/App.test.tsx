@@ -137,6 +137,8 @@ describe('App with the fixture adapter', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    // Indexing lives inside the collapsed filter row, so open it first.
+    await user.click(screen.getByRole('button', { name: /show filters/i }));
     await user.click(screen.getByRole('button', { name: /indexing and folders/i }));
     const sheet = await screen.findByRole('region', { name: /indexing/i });
     expect(within(sheet).getByText('/fixtures')).toBeInTheDocument();

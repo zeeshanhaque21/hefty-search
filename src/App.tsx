@@ -8,8 +8,9 @@ import { ScopeBar, ActiveFilterChips } from './components/ScopeBar';
 import { SearchField } from './components/SearchField';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SuggestionList } from './components/SuggestionList';
-import { BackpackIcon, CloseIcon, GearIcon, KeyboardIcon } from './components/Icons';
+import { BackpackIcon, CloseIcon, KeyboardIcon } from './components/Icons';
 import { parseCommandLine, suggestCommands } from './lib/commands';
+import { formatCount } from './lib/format';
 import { resolveKey } from './lib/keyboard';
 import {
   activeKindToken,
@@ -28,8 +29,11 @@ import {
 import type { SearchResult } from './lib/types';
 import { usePanel } from './state/usePanel';
 
-const CARD_WIDTH = 152;
-const CARD_GAP = 16;
+// Measured from the reference frames: a 104px square, an 8px gutter, six to a
+// row. Both feed the row-jump arithmetic, so the keyboard maths and the drawn
+// strip cannot disagree.
+const CARD_WIDTH = 104;
+const CARD_GAP = 8;
 
 export function App() {
   const panel = usePanel();
@@ -85,10 +89,17 @@ export function App() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef(new Map<string, HTMLButtonElement>());
-  const [rowWidth, setRowWidth] = useState(880);
+  const [rowWidth, setRowWidth] = useState(681);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
+  // The reference panel rests at pill plus results sheet. The scope row, the
+  // Backpack and the status line are all one click away rather than permanent
+  // chrome, so nothing is removed, only not always on screen.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [backpackOpen, setBackpackOpen] = useState(false);
 
   const groups = useMemo(() => groupByKind(response?.results ?? []), [response]);
+  // The reference strip scrolls rather than wrapping, so keyboard rows follow the
+  // strip's own width rather than a fixed card count.
   const rows = useMemo(() => flattenGroups(groups), [groups]);
   const columns = useMemo(
     () => columnsForWidth(rowWidth, CARD_WIDTH, CARD_GAP),
@@ -105,6 +116,23 @@ export function App() {
     observer.observe(node);
     return () => observer.disconnect();
   }, [groups.length]);
+
+  /*
+   * Review wash, fixture adapter only.
+   *
+   * `body` paints inside the webview, so an opaque body background hides the
+   * transparent Tauri window and the desktop with it. The stylesheet therefore
+   * defaults to transparent and only paints a stand-in backdrop when the panel
+   * is actually answering from synthetic fixtures.
+   *
+   * `synthetic` comes from the already-resolved backend, so a native IPC
+   * failure cannot reach this branch: a native boot error leaves the panel on
+   * the transparent background where it belongs.
+   */
+  useEffect(() => {
+    document.body.classList.toggle('is-fixture', synthetic);
+    return () => document.body.classList.remove('is-fixture');
+  }, [synthetic]);
 
   const selectedIndex = useMemo(
     () => rows.findIndex((row) => row.result.id === selectedId),
@@ -468,10 +496,9 @@ export function App() {
         </p>
       ) : null}
 
-      <div className="stack" onClick={() => focusField()}>
-        <div className="pill-row">
-          <SearchField
-            ref={inputRef}
+      <div className="stack" data-panel-chrome="" ref={rowRef} onClick={() => focusField()}>
+        <SearchField
+          ref={inputRef}
             value={query}
             caret={caret}
             busy={searching}
@@ -495,45 +522,82 @@ export function App() {
               focusField();
             }}
             onImageSearch={() => void imageSearch()}
-            onAddFolders={() => void addFoldersViaPicker()}
+            onToggleFilters={() => setFiltersOpen((open) => !open)}
+            filtersOpen={filtersOpen}
             kindToken={kindToken}
             kindCompletions={kindCompletions}
-            extraActions={
-              <div className="side-actions">
-                <button
-                  type="button"
-                  className="pill-button"
-                  aria-label="Indexing and folders"
-                  aria-pressed={surface === 'indexing'}
-                  title="Indexing and folders"
-                  onClick={() => setSurface(surface === 'indexing' ? 'search' : 'indexing')}
-                >
-                  <span className="side-dot" data-active={indexing?.status === 'running' ? 'yes' : 'no'} />
-                </button>
-                <button
-                  type="button"
-                  className="pill-button"
-                  aria-label="Settings"
-                  aria-pressed={surface === 'settings'}
-                  title="Settings"
-                  onClick={() => setSurface(surface === 'settings' ? 'search' : 'settings')}
-                >
-                  <GearIcon size={18} />
-                </button>
-              </div>
-            }
           />
 
-          <button
-            type="button"
-            className="fab"
-            aria-label="Backpack"
-            aria-pressed={settings?.backpackEnabled ?? false}
-            onClick={toggleBackpackVisible}
-          >
-            <BackpackIcon size={21} />
-          </button>
-        </div>
+          {/*
+          Scope refusals live outside the disclosure on purpose: a collapsed row
+          must never be the reason an error is hard to find.
+        */}
+        {folderError || parsed.errors.length > 0 ? (
+          <div className="glass scope-alerts">
+            {folderError ? (
+              <p className="scopes-error" role="alert">
+                {folderError}
+              </p>
+            ) : null}
+            {parsed.errors.length > 0 ? (
+              <p className="scopes-error" role="status">
+                {parsed.errors.join(' ')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/*
+          The scope row collapses with the pill's folder control. It stays a
+          native disclosure rather than being unmounted, so the labelled select
+          controls remain in the accessibility tree and a screen reader or a
+          keyboard user still reaches them.
+        */}
+        <details className="glass panel filter-sheet" open={filtersOpen} id="panel-filters">
+          <summary className="visually-hidden">Filters</summary>
+          <ScopeBar query={query} folders={folders} folderError={folderError} onQuery={setQuery} />
+          <ActiveFilterChips query={query} onQuery={setQuery} />
+          {/*
+            Indexing, folders and settings live here so the resting panel carries
+            only the pill, the sheet and the Backpack. Nothing is removed: the
+            same handlers back the ⌘, shortcut, the slash commands and the row
+            menu, so the surfaces stay reachable without opening anything.
+          */}
+          <div className="filter-tools">
+            <button
+              type="button"
+              className="button"
+              aria-pressed={surface === 'indexing'}
+              onClick={(event) => {
+                event.stopPropagation();
+                setSurface(surface === 'indexing' ? 'search' : 'indexing');
+              }}
+            >
+              Indexing and folders
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                void addFoldersViaPicker();
+              }}
+            >
+              Add folders
+            </button>
+            <button
+              type="button"
+              className="button"
+              aria-pressed={surface === 'settings'}
+              onClick={(event) => {
+                event.stopPropagation();
+                setSurface(surface === 'settings' ? 'search' : 'settings');
+              }}
+            >
+              Settings
+            </button>
+          </div>
+        </details>
 
         {suggestionsOpen ? (
           <div className="glass panel">
@@ -548,14 +612,6 @@ export function App() {
 
         <div className={`glass panel${preview ? ' has-preview' : ''}`}>
           <div className="panel-main">
-            <ScopeBar
-              query={query}
-              folders={folders}
-              parsedErrors={parsed.errors}
-              folderError={folderError}
-              onQuery={setQuery}
-            />
-            <ActiveFilterChips query={query} onQuery={setQuery} />
             <ResultPanel
               groups={groups}
               response={response}
@@ -572,39 +628,18 @@ export function App() {
               onBeginRename={setRenamingId}
               onRename={(id, value) => void renameFile(id, value)}
               onRenameCancel={() => setRenamingId(null)}
-              onAddToBackpack={addToBackpack}
+              onAddToBackpack={(result) => {
+                // Adding something is an implicit request to see the shelf, and
+                // once asked for it stays up so Empty still has somewhere to land.
+                setBackpackOpen(true);
+                addToBackpack(result);
+              }}
               onChooseFolders={() => void addFoldersViaPicker()}
               registerCard={(id, node) => {
                 if (node) cardRefs.current.set(id, node);
                 else cardRefs.current.delete(id);
               }}
             />
-            <footer className="panel-foot">
-              <span className="foot-left">
-                {settings?.backpackEnabled ? (
-                  <BackpackShelf
-                    entries={backpack}
-                    visible
-                    onClose={toggleBackpackVisible}
-                    onOpen={(id) => void runAction('open', id)}
-                    onReveal={(id) => void runAction('reveal', id)}
-                    onRemove={(id) => {
-                      removeFromBackpack(id);
-                      notify('Removed from backpack.');
-                    }}
-                    onClear={() => {
-                      clearBackpack();
-                      notify('Backpack emptied.');
-                    }}
-                    notify={notify}
-                  />
-                ) : null}
-              </span>
-              <span className="foot-right">
-                <KeyboardIcon size={14} />
-                <span>↑↓ move · ⌥←→ row · Enter open · ⌥Space preview · / commands</span>
-              </span>
-            </footer>
           </div>
 
           {preview || previewLoading || previewError ? (
@@ -619,6 +654,89 @@ export function App() {
             />
           ) : null}
         </div>
+
+        {/*
+          The Backpack is a round button below the sheet, matching the
+          reference, and its contents only appear when it holds something or the
+          button was pressed. It is not a permanent footer.
+        */}
+        <div className="panel-tail">
+          {/*
+            {/*
+            The reference resting state is the pill, the sheet and this one
+            floating button. Indexing, folders and settings live inside the
+            collapsed filter row instead of a permanent action row, and stay
+            reachable by their keyboard shortcuts and slash commands either way.
+          */}
+          <button
+            type="button"
+            className="fab"
+            aria-label="Backpack"
+            aria-expanded={backpackOpen}
+            aria-pressed={settings?.backpackEnabled ?? false}
+            onClick={() => {
+              toggleBackpackVisible();
+              setBackpackOpen((open) => !open);
+            }}
+          >
+            <BackpackIcon size={18} />
+          </button>
+          {/*
+            `backpackOpen` is this session's visibility; `backpackEnabled` is the
+            persisted preference the toggle still writes through. Either one
+            having something to show brings the shelf up.
+          */}
+          {backpackOpen || backpack.length > 0 ? (
+            <div className="glass panel panel-foot-panel">
+              <BackpackShelf
+                entries={backpack}
+                visible
+                onClose={() => setBackpackOpen(false)}
+                onOpen={(id) => void runAction('open', id)}
+                onReveal={(id) => void runAction('reveal', id)}
+                onRemove={(id) => {
+                  removeFromBackpack(id);
+                  notify('Removed from backpack.');
+                }}
+                onClear={() => {
+                  clearBackpack();
+                  notify('Backpack emptied.');
+                }}
+                notify={notify}
+              />
+            </div>
+          ) : null}
+        </div>
+
+        {/*
+          Count, semantic readiness and the shortcut hints are real information,
+          so they stay in the DOM and in the accessibility tree. They are simply
+          not part of the resting chrome the reference shows.
+        */}
+        <details className="glass detail-disclosure">
+          <summary className="detail-summary">Details</summary>
+          <div className="detail-body">
+            {/*
+                A count with nothing behind it is a lie: it only renders when a
+                result set exists, so a refused scope shows the refusal alone.
+              */}
+            {groups.length > 0 ? (
+              <p className="panel-count" aria-live="polite">
+                {searching
+                  ? 'Searching…'
+                  : `${formatCount(response?.total ?? 0)} match${(response?.total ?? 0) === 1 ? '' : 'es'}`}
+                {response && !response.semanticReady ? ' · lexical only' : ''}
+              </p>
+            ) : null}
+            <p className="detail-status">
+              Indexing {indexing?.status ?? 'unknown'} · models {models?.ready ? 'ready' : 'not ready'}
+            </p>
+            <span className="foot-right">
+              <KeyboardIcon size={14} />
+              <span>↑↓ move · ⌥←→ row · Enter open · ⌥Space preview · / commands</span>
+            </span>
+          </div>
+        </details>
 
         {surface === 'settings' && settings ? (
           <SettingsPanel

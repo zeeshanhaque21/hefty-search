@@ -129,9 +129,35 @@ export function usePanel() {
     return () => window.clearInterval(timer);
   }, [indexingBusy, modelsBusy, refreshState]);
 
-  // Only these change the outgoing request. Reading all of `appState` here made
-  // every 1200 ms index poll mint a new callback identity and re-issue a search
-  // that could not have returned anything different.
+  /*
+   * What can make a fresh search return something the last one could not.
+   *
+   * F3 correctly stopped the 1200ms poll from re-issuing a search on every
+   * progress tick, but keying `runSearch` on the request inputs alone left the
+   * panel inert at exactly the moment the answer changes: when indexing reaches
+   * a terminal state, or when the models become ready and lexical results could
+   * become semantic ones. A first index that took ten minutes left an empty or
+   * lexical-only result set on screen indefinitely, with no error to explain it.
+   *
+   * These are the only two signals, deliberately:
+   * - `models.ready`, because it changes what a search can match at all.
+   * - whether indexing is in a terminal state, because that is when the corpus
+   *   stops growing for the current job.
+   *
+   * Progress counters, download percentage and elapsed time are deliberately
+   * excluded: they move constantly and never change what is findable.
+   *
+   * Limitation, not worked around: `IndexingState` exposes no revision or
+   * completion timestamp, so a job that goes completed -> completed, or an
+   * idle -> idle change in the corpus, is not observable from `getState` and
+   * cannot be detected here without a new backend field. That needs
+   * coordinator sign-off, so it is documented rather than faked.
+   */
+  const indexingTerminal = appState
+    ? appState.indexing.status === 'completed' || appState.indexing.status === 'error'
+    : null;
+  const availabilityKey = `${appState?.models.ready ?? false}:${indexingTerminal ?? 'boot'}`;
+
   const resultsPerGroup = appState?.settings.resultsPerGroup;
   // An index poll returns a new folders array every tick while changing nothing
   // the request depends on, so this list is keyed on content rather than on array
@@ -208,6 +234,25 @@ export function usePanel() {
       if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
     };
   }, [query, runSearch]);
+
+  /*
+   * One coalesced refresh when availability actually changes.
+   *
+   * A ref rather than state: this must not re-run the debounce effect or mint a
+   * new `runSearch` identity, or the poll starts re-issuing searches per tick
+   * and F3 regresses. The key is read from the latest state, so several polls
+   * landing inside one transition still produce a single refresh.
+   */
+  const availabilityKeyRef = useRef(availabilityKey);
+  useEffect(() => {
+    if (appState === null) return;
+    const previous = availabilityKeyRef.current;
+    availabilityKeyRef.current = availabilityKey;
+    // The first state load is the boot, which the debounced search already covers.
+    // `boot` is the pre-state sentinel, so this is not a material change.
+    if (previous === availabilityKey || previous.endsWith(':boot')) return;
+    void runSearch();
+  }, [appState, availabilityKey, runSearch]);
 
   const closePreview = useCallback(() => {
     // Bump the generation so an in-flight fetch cannot reopen a closed pane.

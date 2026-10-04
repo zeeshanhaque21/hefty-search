@@ -363,12 +363,16 @@ fn cancellation_stops_a_real_run_and_leaves_no_scratch() {
     let Some(reason) = skip_reason() else {
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let err = engine(4.0)
+        // A private scratch root, so concurrently running tests cannot be
+        // mistaken for leftovers of this cancelled run.
+        let private_scratch = scratch_dir().join("cancel-scratch");
+        let config = MediaEngineConfig::new(&private_scratch, model_path());
+        let err = MediaEngine::new(config)
             .extract_video(&video_fixture(), &cancel)
             .expect_err("a cancelled run must not return results");
         assert_eq!(err.code(), "media/cancelled");
 
-        let scratch = scratch_dir();
+        let scratch = private_scratch;
         if scratch.is_dir() {
             let leftovers: Vec<_> = std::fs::read_dir(&scratch)
                 .expect("read scratch")
@@ -408,11 +412,18 @@ fn default_config_returns_frames_that_are_readable_after_the_call_returns() {
         }
         // Decodable image data, not an empty placeholder.
         let first = std::fs::read(&result.frames[0].path).expect("read first frame");
-        assert!(first.len() > 1000, "frame 0 is implausibly small: {}", first.len());
+        assert!(
+            first.len() > 1000,
+            "frame 0 is implausibly small: {}",
+            first.len()
+        );
         // JPEG SOI marker, proving this is a real encoded frame.
         assert_eq!(&first[..2], &[0xff, 0xd8], "frame 0 is not JPEG data");
 
-        println!("DEFAULT-CONFIG FRAMES READABLE: {} frames", result.frames.len());
+        println!(
+            "DEFAULT-CONFIG FRAMES READABLE: {} frames",
+            result.frames.len()
+        );
         return;
     };
     eprintln!("SKIPPED: {reason}");
@@ -466,7 +477,11 @@ fn consecutive_default_runs_use_separate_owned_directories() {
             .iter()
             .map(|f| f.path.parent().unwrap().to_path_buf())
             .collect();
-        assert_eq!(first_dirs.len(), 1, "one run wrote frames into multiple directories");
+        assert_eq!(
+            first_dirs.len(),
+            1,
+            "one run wrote frames into multiple directories"
+        );
         assert_eq!(second_dirs.len(), 1);
         assert!(
             first_dirs.is_disjoint(&second_dirs),
@@ -498,7 +513,11 @@ fn an_explicit_durable_frame_directory_outlives_the_result() {
         };
 
         for path in &paths {
-            assert!(path.is_file(), "durable frame was cleaned up: {}", path.display());
+            assert!(
+                path.is_file(),
+                "durable frame was cleaned up: {}",
+                path.display()
+            );
             assert_eq!(
                 path.parent().unwrap(),
                 durable.as_path(),
@@ -528,7 +547,10 @@ fn dropping_a_result_never_removes_the_durable_directory() {
         }
 
         assert!(durable.is_dir(), "the durable directory itself was removed");
-        assert!(bystander.is_file(), "an unrelated file inside it was removed");
+        assert!(
+            bystander.is_file(),
+            "an unrelated file inside it was removed"
+        );
         let _ = std::fs::remove_dir_all(&durable);
         return;
     };

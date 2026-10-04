@@ -50,10 +50,9 @@ for segment in &audio.segments {
 
 ### Frame output directory
 
-Without [`MediaEngineConfig::with_frame_output_dir`], frames are written into the
-run scratch directory and deleted when the extraction call returns. The timestamps
-in the result stay usable for seeking, but the bytes are gone. A caller that
-embeds frames must pass a durable directory and own its cleanup.
+See "Frame lifetime" below. The short version: the default keeps frames readable
+for as long as the result is alive, and `with_frame_output_dir` moves them to a
+directory you own.
 
 ## Commands
 
@@ -91,6 +90,10 @@ These are enforced by tests, not by convention.
   no process group is touched.
 - **No partial results.** If any stage fails the whole extraction fails, and the
   scratch directory is removed. A failed tool never yields partial output.
+- **Owned frame cleanup.** Engine-created frame directories carry an ownership
+  marker and are removed only when that marker verifies. A path that fails the check
+  is left alone rather than deleted on a guess. A caller-owned durable directory is
+  never leased and never removed by this crate.
 - **Typed unavailability.** A missing tool or model is a typed
   [`MediaError`], never a silently empty transcript.
 - **Path scrubbing.** Error text and serialized results expose file names only, so
@@ -115,11 +118,55 @@ Windows means either a PATH entry or explicit paths via
 `MediaEngineConfig::with_tool_paths`. Bundling those binaries is deferred work and
 is not claimed here.
 
+## Frame lifetime
+
+`extract_video` always returns frames the caller can actually read. Where the bytes
+live depends on configuration:
+
+**Default, no `with_frame_output_dir`.** The engine creates a directory named
+`frames-<pid>-<counter>` under the configured scratch root, writes frames there, and
+hands the lease to the returned [`VideoExtraction`]. Frames stay readable for as long
+as the result is alive and are removed when the last clone drops. The lease is shared
+by every clone, so holding a clone keeps the files on disk.
+
+```rust
+let result = engine.extract_video(path, &cancel)?;
+for frame in &result.frames {
+    let bytes = std::fs::read(&frame.path)?;   // works: result still alive
+    embed(&bytes);
+}
+drop(result);                                  // directory removed here
+```
+
+**With `with_frame_output_dir(dir)`.** Frames are written to `dir`, which this crate
+never removes and never leases. That directory belongs to the caller, who owns its
+cleanup. Use it for a backend-managed cache, not for arbitrary untrusted paths.
+
+Cleanup removes only a directory the lease provably created: it holds an ownership
+marker and refuses to delete anything whose marker is missing or foreign. A
+caller-owned directory is never a lease, so no drop path can remove it. Consecutive
+runs get separate directories and cannot overwrite each other.
+
+## Timestamp precision
+
+Frame timestamps are snapped to the frame grid: `floor(t * fps) / fps`, using the
+container's average frame rate. On constant-frame-rate sources that is a real
+presentation time. On variable-frame-rate sources the container average is only an
+approximation, and **VFR frame-accurate timing is unverified**; the tested fixture is
+constant frame rate. Exact VFR timing would need per-frame timestamps read from the
+container, which this crate does not do.
+
+Transcript segments carry span boundaries only. **Word-level timestamp accuracy is
+unverified.** A segment start places a player within the right utterance, not at a
+particular phrase.
+
 ## Known gaps
 
 - Search integration, and seeking the UI player to a returned timestamp, belong to
-  the backend slice.
+  the backend slice. A segment start is utterance granularity, not word granularity.
 - Frame embedding is the caller's job. This crate returns frame paths; the existing
   `hefty-inference` engine consumes them directly.
-- The measured transcript quality in `tests/real_fixture.rs` is a single fixture
-  with one sample. It is a regression guard, not a benchmark.
+- The measured transcript quality in `tests/real_fixture.rs` is one fixture, one
+  sample, scored by a hand-written heuristic. It is a regression guard, not a
+  benchmark. See `MODELS.md`.
+- Variable-frame-rate frame timing is approximate; only constant frame rate is proven.

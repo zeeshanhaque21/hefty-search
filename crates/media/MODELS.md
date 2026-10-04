@@ -8,6 +8,8 @@ a run can be reproduced or audited.
 
 | Field | Value |
 | --- | --- |
+| Field | Value |
+| --- | --- |
 | File | `ggml-base.en.bin` |
 | Repository | `ggerganov/whisper.cpp` on Hugging Face |
 | Source URL | `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin` |
@@ -15,9 +17,21 @@ a run can be reproduced or audited.
 | SHA-256 | `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002` |
 | Language | English (`ggml-base.en`) |
 
-The digest is the LFS object id published by the repository, confirmed against the
-`x-linked-etag` returned by the resolve endpoint. Both are values the source
-publishes; neither was computed locally and presented as a checksum.
+### Provenance
+
+The digest was obtained from the Hugging Face `paths-info` API, which returns the
+LFS object id for the file, and it was observed to agree with the `x-linked-etag`
+header on the `resolve` endpoint.
+
+Both values come from the same upstream object served by the same host. They are
+two fields describing one file, not two independent attestations, and they are not
+two independent reviews. Their agreement is a consistency check that the fetch was
+not truncated or redirected to a different object. It is not proof of integrity
+against a compromised upstream.
+
+The real integrity check is the last line of the acquisition block below: the
+digest recomputed over the downloaded bytes matches the published value. That check
+is local and repeatable, and `with_asr_model_sha256` enforces it on every run.
 
 Model files are not committed. They live in the gitignored
 `.local/media-extraction/models/` directory.
@@ -63,16 +77,46 @@ Invoice Arctic 4821. The total is $246.80. The delivery contains a blue office c
 Measured raw word error rate against the fixture manifest ground truth: **0.5000**
 (12 errors over 24 reference words).
 
-That number is honest and needs its caveat. The recognizer normalizes speech to
-digits and currency (`"four eight two one"` to `4821`, `"two hundred forty six
-dollars and eighty cents"` to `$246.80`), and the reference spells the same content
-out in words. Every error is a formatting difference of that kind. Under a
-normalization that expands written digits back into spoken digits the same output
-scores 0.2500. Both numbers are reported rather than only the flattering one.
+Two caveats, both load-bearing.
 
-This is a single fixture with a single sample. It is a regression guard, not a
-benchmark, and it says nothing about accented speech, noise, or overlapping
-speakers.
+**The scorer is a heuristic, not ground truth.** The 0.5000 figure comes from a
+hand-written normalization and a plain Levenshtein distance over word tokens, in
+`tests/real_fixture.rs`. It is not a standard ASR evaluation harness and has not
+been checked against published WER tooling. Inspecting the output, all 12 raw
+errors look like digit and currency formatting: the recognizer writes `4821` where
+the reference spells "four eight two one", and `$246.80` where the reference spells
+"two hundred forty six dollars and eighty cents".
+
+**The normalized 0.2500 is not explained away by formatting.** Under a
+normalization that expands written digits back into spoken digits, the same output
+scores 0.2500, meaning 6 errors remain after accounting for number formatting.
+The claim that all 12 errors are cosmetic does not survive its own normalization.
+Those residual 6 are not individually diagnosed. Treat both numbers as the output
+of an unreviewed scorer on one sample, and treat the residual error as unresolved.
+
+Do not describe this fixture as evidence that transcription quality is acceptable.
+It is evidence that the recognizer finds the required phrases in this one clip,
+with real timestamps, from real decoded audio.
+
+### Timestamp scope
+
+The transcript has one segment spanning `0.00s` to `8.72s`. That establishes segment
+boundaries, not per-word timing. **Word-level timestamp accuracy is UNVERIFIED.**
+
+This matters for the backend: a search hit on a spoken phrase currently carries only
+segment granularity. Seeking the player to `segment.start_seconds` lands within the
+right utterance, not at the phrase. Any UI or acceptance claim that a player seeks
+to the matching *word* is unsupported until word-level timing is measured. Do not
+treat the `0.00s` segment start as a per-phrase seek target.
+
+This is a documentation correction, not a new defect in the crate. The crate reports
+exactly what `whisper-cli` produced, and nothing in it claims word-level timing.
+
+### Scope
+
+One fixture, one sample, one language. This says nothing about accented speech,
+noise, overlapping speakers, or any non-English content. `asr_language` is
+configurable, but only English has been exercised.
 
 ## Alternatives
 

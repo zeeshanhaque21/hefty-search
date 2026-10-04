@@ -41,6 +41,8 @@ The latest snippet repair passed [161 library tests, fourteen integration tests,
 The later [neutral-image OCR gate](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/020-neutral-image-ocr.md) passed 161 library tests, sixteen integration tests, and six namespace tests in coordinator execution.
 The coordinator [compiled the native ARM64 debug executable offline](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/021-native-executable-build.md), but did not launch or bundle it.
 Real media extraction is reported, with frame-lifetime repair, independent review, backend search/seek, and tool bundling still open.
+The frame-lifetime repair now passed [coordinator-run 79 unit tests, twelve real-fixture tests, and one documentation test](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/023-media-frame-lifetime.md), with no fixture skips and unchanged source hashes.
+Timestamped backend media search is active; frontend seek, tool bundling, and independent Muse acceptance remain open.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 

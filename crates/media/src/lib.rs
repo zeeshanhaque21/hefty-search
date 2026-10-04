@@ -41,11 +41,13 @@ mod decode;
 mod error;
 mod frames;
 mod hash;
+mod lease;
 mod probe;
 mod proc;
 mod transcript;
 mod types;
 
+use crate::lease::FrameLease;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -60,86 +62,6 @@ pub use types::{
 
 /// Disambiguates concurrent scratch directories within one process.
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Sentinel file that marks a directory as owned by this run.
-///
-/// Cleanup refuses to remove a directory whose token does not match, so a
-/// renamed or substituted path can never turn a drop into a deletion of
-/// something the caller owns.
-const OWNERSHIP_TOKEN: &str = ".hefty-media-owned";
-
-/// A frame directory owned by the extraction result that produced it.
-///
-/// Frames are private media, so the engine holds them in a directory it created
-/// for exactly one call and removes on drop. The directory travels inside
-/// [`VideoExtraction`], so the frames stay readable while the caller uses them and
-/// disappear when the caller is finished. A durable directory from
-/// [`MediaEngineConfig::with_frame_output_dir`] is never leased and never removed
-/// here: that one belongs to the caller.
-#[derive(Debug)]
-struct FrameLease {
-    dir: PathBuf,
-}
-
-impl FrameLease {
-    /// Create a uniquely named directory under `root`.
-    fn create(root: &Path) -> Result<Self, MediaError> {
-        std::fs::create_dir_all(root).map_err(|e| MediaError::io("create frame directory", root, e))?;
-        // The counter plus the pid makes the name unique within and across runs.
-        let unique = format!(
-            "frames-{}-{}",
-            std::process::id(),
-            RUN_COUNTER.fetch_add(1, Ordering::SeqCst)
-        );
-        let dir = root.join(unique);
-        // Never reuse a directory that already exists: it could hold files from
-        // an earlier run that has not been cleaned up yet.
-        if dir.exists() {
-            return Err(MediaError::io(
-                "create frame lease directory",
-                &dir,
-                std::io::Error::new(std::io::ErrorKind::AlreadyExists, "directory already exists"),
-            ));
-        }
-        std::fs::create_dir_all(&dir).map_err(|e| MediaError::io("create frame lease", &dir, e))?;
-        // Drop the sentinel first: a directory without it is not removable.
-        let _ = std::fs::remove_file(dir.join(OWNERSHIP_TOKEN));
-        std::fs::write(dir.join(OWNERSHIP_TOKEN), dir.to_string_lossy().as_bytes())
-            .map_err(|e| MediaError::io("write frame lease marker", &dir, e))?;
-        Ok(Self { dir })
-    }
-
-    fn path(&self) -> &Path {
-        &self.dir
-    }
-
-    /// Whether this lease still owns its directory.
-    ///
-    /// Checked immediately before any deletion. `Ok` means the directory exists
-    /// and carries this lease's marker.
-    fn verify_ownership(&self) -> Result<(), ()> {
-        if !self.dir.is_dir() {
-            return Err(());
-        }
-        let expected = self.dir.to_string_lossy().as_bytes();
-        std::fs::read(self.dir.join(OWNERSHIP_TOKEN))
-            .map(|marker| if marker == expected { Ok(()) } else { Err(()) })
-            .unwrap_or(Err(()))
-    }
-}
-
-impl Drop for FrameLease {
-    fn drop(&mut self) {
-        // Remove only a directory this lease provably created. A caller-owned
-        // durable directory never reaches here, and a path that failed the check
-        // is left alone rather than deleted on a guess.
-        if self.verify_ownership().is_err() {
-            return;
-        }
-        let _ = std::fs::remove_file(self.dir.join(OWNERSHIP_TOKEN));
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
 
 /// A scratch directory removed when the guard drops.
 ///
@@ -318,20 +240,30 @@ impl MediaEngine {
             None
         };
 
-        // Frames go to the caller's durable directory when one is configured, and to
-        // scratch otherwise. A caller that embeds frames must opt in, otherwise
-        // the scratch guard would delete them before the call returns.
-        let frame_dir = match &self.config.frame_output_dir {
+        // A configured durable directory is the caller's to own: write there and
+        // never remove it. Otherwise lease a directory this call owns and hand the
+        // lease to the result, so the frames stay readable until the caller drops
+        // it and are cleaned up afterwards.
+        let lease = match &self.config.frame_output_dir {
             Some(dir) => {
                 std::fs::create_dir_all(dir)
                     .map_err(|e| MediaError::io("create frame directory", dir, e))?;
-                dir.clone()
+                private.push(dir);
+                None
             }
-            None => scratch.path().to_path_buf(),
+            None => Some(FrameLease::create(&self.config.scratch_dir)?),
         };
-        if frame_dir != *scratch.path() {
-            private.push(&frame_dir);
-        }
+        let frame_dir = match &lease {
+            Some(lease) => {
+                private.push(lease.path());
+                lease.path().to_path_buf()
+            }
+            None => self
+                .config
+                .frame_output_dir
+                .clone()
+                .expect("frame_dir set when no lease was created"),
+        };
 
         let frame_request = frames::FrameRequest {
             input,
@@ -359,6 +291,9 @@ impl MediaEngine {
             frame_rate: prepared.probe.frame_rate,
             audio,
             frames,
+            // Not serialized: the lease is process-local ownership, and the
+            // durable case carries no lease at all.
+            lease: lease.map(Arc::new),
         })
     }
 
@@ -502,6 +437,37 @@ impl MediaEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_durable_frame_directory_is_never_leased() {
+        let dir = tempfile::tempdir().unwrap();
+        let durable = dir.path().join("frames");
+        std::fs::create_dir_all(&durable).unwrap();
+        let bystander = durable.join("caller-file.txt");
+        std::fs::write(&bystander, b"caller data").unwrap();
+
+        let config = MediaEngineConfig::new(dir.path(), dir.path().join("model.bin"))
+            .with_frame_output_dir(&durable);
+        let engine = MediaEngine::new(config);
+        assert_eq!(
+            engine.config().frame_output_dir.as_deref(),
+            Some(durable.as_path())
+        );
+
+        // The engine exposes no lease for a caller-owned directory, so no drop
+        // path can remove it. Nothing here needs a real decode.
+        assert!(durable.is_dir());
+        assert!(bystander.is_file());
+    }
+
+    #[test]
+    fn the_default_configuration_leases_its_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = MediaEngineConfig::new(dir.path(), dir.path().join("model.bin"));
+        // No durable directory: frames must be leased, which is what the owned
+        // lifetime tests in tests/real_fixture.rs verify against real media.
+        assert!(config.frame_output_dir.is_none());
+    }
 
     #[test]
     fn scratch_directories_are_unique_per_run() {

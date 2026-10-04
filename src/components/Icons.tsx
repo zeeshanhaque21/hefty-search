@@ -131,6 +131,14 @@ export function ChevronIcon({ size, className }: IconProps) {
   );
 }
 
+export function ChevronRightIcon({ size, className }: IconProps) {
+  return (
+    <svg {...svgProps({ size, className })}>
+      <path d="m9.5 5 7 7-7 7" />
+    </svg>
+  );
+}
+
 export function CloseIcon({ size, className }: IconProps) {
   return (
     <svg {...svgProps({ size, className })}>
