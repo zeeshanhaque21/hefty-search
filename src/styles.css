@@ -1748,4 +1748,44 @@ button {
   .filter-meta > summary {
     padding: 2px 0;
   }
+
+  /*
+   * The expanded metadata body floats instead of taking layout height.
+   *
+   * Measured, not estimated. At 720x460 the stack has 394px to share: the pill
+   * takes 52, the Backpack row 40 and the gaps 18, leaving 284 for the filter
+   * row and the results together. The results need exactly 152 to show a full
+   * 104px thumbnail and its file name, and the closed filter row already uses
+   * 130. Expanding the metadata cost 57 more, leaving the results 97 and pushing
+   * the thumbnail bottom to 438 against a scroll port ending at 402. 130 + 187 +
+   * 152 is 339, which cannot fit in 284 however the padding is arranged.
+   *
+   * So the open body is anchored to the filter row and overlays the results. It
+   * costs no layout height, the results keep their full 152px in both states,
+   * and nothing inside the filter row scrolls out of reach. The row has to drop
+   * `overflow: hidden`, or the glass clipping rule would cut the overlay off.
+   */
+  .filter-sheet {
+    position: relative;
+    overflow: visible;
+  }
+
+  .filter-detail-body {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 25;
+    margin-top: 4px;
+    padding: 8px 16px 10px;
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--edge);
+    background: var(--glass-strong);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--shadow);
+    /* Its own ceiling, so an unusually long status cannot run off the window. */
+    max-height: 30vh;
+    overflow-y: auto;
+  }
 }

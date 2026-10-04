@@ -657,12 +657,24 @@ static MEDIA_INFLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 /// Refusal is immediate and truthful rather than queued without limit.
 fn try_acquire_permit() -> Option<MediaPermit> {
     use std::sync::atomic::Ordering;
-    MEDIA_INFLIGHT
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < MAX_CONCURRENT_MEDIA_REQUESTS).then_some(n + 1)
-        })
-        .ok()
-        .map(|_| MediaPermit(std::sync::atomic::Ordering::Release))
+    // A plain compare-and-swap loop rather than `fetch_update`: it is the
+    // documented pre-1.45 idiom, it is one atomic round trip, and it needs no
+    // monotonicity beyond what this counter requires.
+    let mut current = MEDIA_INFLIGHT.load(Ordering::Acquire);
+    loop {
+        if current >= MAX_CONCURRENT_MEDIA_REQUESTS {
+            return None;
+        }
+        match MEDIA_INFLIGHT.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(MediaPermit(Ordering::Release)),
+            Err(actual) => current = actual,
+        }
+    }
 }
 
 /// Releases its permit on drop, including on the error paths.
@@ -873,6 +885,16 @@ fn resolve_media_source(
     let roots: Vec<std::path::PathBuf> = store.folders().ok()?.into_iter().map(|(_, p)| p).collect();
     let path = crate::actions::resolve_indexed(&record.secret.path, &roots).ok()?;
     Some((path, record.secret.extension.to_ascii_lowercase(), record.meta.kind))
+}
+
+/// The response used when the handler itself could not run: the worker thread
+/// failed to start, or the resolver panicked. Path-free, like every other error.
+pub fn internal_error_response() -> tauri::http::Response<Vec<u8>> {
+    error_response(&MediaHttpError {
+        status: 503,
+        message: "That file could not be read.".into(),
+        content_range: None,
+    })
 }
 
 /// A bounded error response. The body is a fixed short message, never an error

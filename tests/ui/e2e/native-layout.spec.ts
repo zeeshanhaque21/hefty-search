@@ -45,7 +45,7 @@ async function assertFits(page: Page) {
  * bounding boxes alone would pass for a control sitting under the results
  * sheet, which is exactly the overlay defect this file keeps out.
  */
-async function assertHitTestable(page: Page, control: Locator, label: string) {
+async function assertHitTestable(control: Locator, label: string) {
   const box = await control.boundingBox();
   expect(box, `${label} has a box`).not.toBeNull();
   expect(box!.height, `${label} is not collapsed`).toBeGreaterThan(16);
@@ -93,7 +93,7 @@ test('panel remains usable at the configured native viewport', async ({ page }) 
     ['sort order', page.getByLabel(/sort order/i)],
     ['settings', page.getByRole('button', { name: /^settings$/i })],
   ] as const) {
-    await assertHitTestable(page, locator, label);
+    await assertHitTestable(locator, label);
   }
 
   await page.screenshot({ path: '.local/ui-native-layout/03-filters-open.png' });
@@ -136,7 +136,7 @@ test('expanded filter metadata keeps the native-size results usable', async ({ p
   await expect(page.getByRole('listbox', { name: 'Images' })).toBeVisible();
   await page.getByRole('button', { name: 'Show filters' }).click();
   const disclosure = page.locator('.filter-meta summary');
-  await assertHitTestable(page, disclosure, 'metadata disclosure');
+  await assertHitTestable(disclosure, 'metadata disclosure');
   await disclosure.click();
   await expect(page.getByText(/⌥Space preview/)).toBeVisible();
   await page.screenshot({ path: '.local/native-layout/06-expanded-metadata.png' });
@@ -146,6 +146,34 @@ test('expanded filter metadata keeps the native-size results usable', async ({ p
   const label = await page.locator('.card-label').first().boundingBox();
   expect(thumb!.y + thumb!.height, 'expanded metadata leaves the thumbnail usable').toBeLessThanOrEqual(port.bottom + 1);
   expect(label!.y + label!.height, 'expanded metadata leaves the filename readable').toBeLessThanOrEqual(port.bottom + 1);
+
+  /*
+   * The overlay costs no layout, so the results must land on exactly the same
+   * numbers with the metadata closed and open. Asserting equality rather than
+   * another threshold is what proves it is a float and not a squeeze.
+   */
+  const closedThumbBottom = thumb!.y + thumb!.height;
+  const closedPortHeight = port.bottom - port.top;
+  await disclosure.click();
+  await expect(page.getByText(/⌥Space preview/)).toBeHidden();
+  const closedAgain = await boxOf(page, SCROLL_PORT);
+  const thumbAgain = await page.locator('.group-row .thumb').first().boundingBox();
+  expect(
+    Math.round(thumbAgain!.y + thumbAgain!.height),
+    'thumbnail lands in the same place with metadata closed again',
+  ).toBe(Math.round(closedThumbBottom));
+  expect(
+    Math.round(closedAgain.bottom - closedAgain.top),
+    'scroll port height is unchanged by the metadata',
+  ).toBe(Math.round(closedPortHeight));
+
+  // And the overlay itself never runs off the window.
+  await disclosure.click();
+  await expect(page.getByText(/⌥Space preview/)).toBeVisible();
+  const overlay = await boxOf(page, '.filter-detail-body');
+  expect(overlay.top, 'overlay starts below the filter row').toBeGreaterThan(0);
+  expect(overlay.bottom, 'overlay stays inside the window').toBeLessThanOrEqual(VIEWPORT.height);
+  await page.screenshot({ path: '.local/ui-native-metadata/03-overlay-bounds.png' });
 });
 
 test('both sheets open and Escape closes them at the native viewport', async ({ page }) => {

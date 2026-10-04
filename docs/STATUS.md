@@ -68,6 +68,10 @@ The media protocol remains failed, with a fresh-context directory-versus-file to
 Its unverified fixture hypothesis and completion gate are in docs/verification/031-media-protocol-spike-boundary.md.
 The load profiler reports a faster fully verified macOS digest candidate, with FFI review and app-path timing still open.
 Its measured bounds, early FFI failures, and disclosed sample-cap violation are recorded in docs/verification/032-inference-load-profile-handoff.md.
+Coordinator C/SDK ABI checks pass; compiled Rust layout, cache-independent digest tests, and multi-chunk verification are in a narrow follow-up.
+The console remains locked; exact preflight scope and test-coverage limitations are recorded in docs/verification/033-coordinator-digest-abi-preflight.md.
+Frontend CI failed exact WIP commit ff8da6c on an unused helper parameter introduced by the coordinator's stricter hit test.
+The active UI owner is repairing it without weakening the assertion; exact remote evidence is in docs/verification/034-wip-frontend-ci-failure.md.
 
 ## Backend handoff
 

@@ -54,6 +54,8 @@ The standard native viewport subsequently passed coordinator checks with 174 uni
 Fresh final-panel Muse review remains rate-limited without a verdict.
 The source protocol still fails valid requests and is assigned a [fresh topology spike](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/031-media-protocol-spike-boundary.md); returning an encoded URL is not playback acceptance.
 The [inference load candidate](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/032-inference-load-profile-handoff.md) reports faster fully verified macOS hashing, but its FFI, earlier backend timing discrepancy, and independent review remain open.
+The [coordinator SDK ABI check](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/033-coordinator-digest-abi-preflight.md) passes; compiled Rust/cache-independent streaming regressions are still in progress, and the desktop console remains locked.
+Frontend CI on WIP ff8da6c [failed typecheck](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/034-wip-frontend-ci-failure.md) after the coordinator left an unused parameter in the strengthened hit-test helper; repair is active and no current CI pass is claimed.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 

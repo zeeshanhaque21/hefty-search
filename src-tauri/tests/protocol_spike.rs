@@ -90,7 +90,7 @@ fn audio_meta(size: i64) -> RecordMeta {
     }
 }
 
-fn audio_secret(path: &str, name: &str, ext: &str, size: i64) -> RecordSecret {
+fn audio_secret(path: &str, name: &str, ext: &str, _size: i64) -> RecordSecret {
     RecordSecret {
         path: path.to_string(),
         name: name.to_string(),
@@ -182,7 +182,7 @@ fn guard_token(state: &AppState, id: &str) -> String {
     }
 }
 
-fn decision(state: &AppState, id: &str) -> String {
+fn decision(state: &AppState, id: &str) -> (String, u16, usize) {
     let url = hefty_search::media::media_url(id);
     let resp = hefty_search::media::serve_media(&state.store, &req("GET", &url, None));
     let status = resp.status().as_u16();
@@ -244,11 +244,26 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
 
     // SIDE A: the existing fixture shape. Stored path is the library DIRECTORY.
     let (guard_a, status_a, len_a) = decision(&state, &hefty_search::store::Store::occurrence_id(&dir_rid, 0));
+
     assert_eq!(
         status_a, 404,
         "a record whose stored path is a directory must stay denied; guard said {guard_a}"
     );
-    assert_eq!(len_a, 0, "a denial must not carry bytes");
+    assert!(
+        len_a < 512,
+        "a denial body must stay bounded, got {len_a} bytes"
+    );
+    // The denial text is the fixed refusal, not any prefix of the source.
+    let dir_body = {
+        let id = hefty_search::store::Store::occurrence_id(&dir_rid, 0);
+        let url = hefty_search::media::media_url(&id);
+        let r = hefty_search::media::serve_media(&state.store, &req("GET", &url, None));
+        r.body().clone()
+    };
+    assert!(
+        !dir_body.starts_with(&original[..64]) && dir_body.len() < 512,
+        "a denial must not carry source bytes"
+    );
     assert_eq!(
         guard_a, "record_path_not_a_regular_file",
         "Side A must be denied by the regular-file guard, not by something incidental"
@@ -268,7 +283,7 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     let full = hefty_search::media::serve_media(&state.store, &req("GET", &url_b, None));
     assert_eq!(full.status().as_u16(), 200);
     assert_eq!(full.body().len(), original.len());
-    assert_eq!(full.body().as_slice(), original.as_slice(), "served bytes must equal the source exactly");
+    assert_eq!(full.body().as_slice(), &original, "served bytes must equal the source exactly");
     assert_eq!(&full.body()[0..4], b"RIFF");
     assert_eq!(header(&full, "accept-ranges").as_deref(), Some("bytes"));
 
@@ -281,7 +296,7 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     // A bounded range: 206 with an exact Content-Range and exact bytes.
     let range = hefty_search::media::serve_media(&state.store, &req("GET", &url_b, Some("bytes=0-1023")));
     assert_eq!(range.status().as_u16(), 206);
-    assert_eq!(range.body().as_slice(), original[0..1024].as_slice());
+    assert_eq!(range.body().as_slice(), &original[0..1024]);
     assert_eq!(
         header(&range, "content-range").as_deref(),
         Some(format!("bytes 0-1023/{}", original.len()).as_str())
@@ -330,7 +345,14 @@ fn spike_side_a_directory_record_vs_side_b_real_file_same_bytes() {
     state.refresh_index().expect("refresh");
     let (guard_rev, status_rev, _) = decision(&state, &b_id);
     assert_eq!(status_rev, 404, "removing the folder must revoke byte serving immediately");
-    assert_eq!(guard_rev, "outside_selected_roots");
+    // `remove_folder_impl` also drops the folder's records, so the id stops
+    // resolving before it even reaches the root check. Both reasons are a
+    // revocation; what matters is that neither serves bytes.
+    assert!(
+        guard_rev == "outside_selected_roots" || guard_rev == "no_such_record",
+        "revocation must be refused at the boundary, not served: {guard_rev}"
+    );
+    log(&format!("folder_revoked=ok guard={guard_rev}"));
     let _ = file_url;
 
     log("== spike end: side A denied by regular-file guard, side B served, controls held ==");
@@ -369,15 +391,16 @@ fn spike_noncanonical_root_serves_identically_to_canonical_root() {
     for (tag, s, id) in &states {
         let url = hefty_search::media::media_url(id);
         let r = hefty_search::media::serve_media(&s.store, &req("GET", &url, None));
-        outcomes.push((*tag, r.status().as_u16(), r.body().len(), guard_token(s, id)));
-        log(&format!("root_{tag}: status={} len={} guard={}", outcomes.last().unwrap().1, outcomes.last().unwrap().2, outcomes.last().unwrap().3));
+        let row = (*tag, r.status().as_u16(), r.body().len(), guard_token(s, id));
+        log(&format!("root_{tag}: status={} len={} guard={}", row.1, row.2, row.3));
+        outcomes.push(row);
     }
 
     assert_eq!(outcomes[0].1, 200, "canonical root must serve");
     assert_eq!(outcomes[0].2, original.len());
     assert_eq!(
-        (outcomes[0].1, outcomes[0].2, outcomes[0].3),
-        (outcomes[1].1, outcomes[1].2, outcomes[1].3),
+        (outcomes[0].1, outcomes[0].2, outcomes[0].3.clone()),
+        (outcomes[1].1, outcomes[1].2, outcomes[1].3.clone()),
         "a non-canonical root must yield the SAME allow outcome: canonicalization is not the bug"
     );
 }
