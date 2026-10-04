@@ -163,7 +163,7 @@ export function ActiveFilterChips({ query, onQuery }: ActiveFilterChipsProps) {
           onClick={() => onQuery(setFilterToken(query, entry.slot, null))}
           title={`Remove ${entry.label} filter`}
         >
-          <span className="active-chip-key">{entry.label}</span>
+          <span className="active-chip-key">{entry.label}:</span>
           {entry.value}
           <CloseIcon size={13} />
         </button>

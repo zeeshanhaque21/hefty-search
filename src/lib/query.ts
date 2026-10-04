@@ -35,6 +35,8 @@ export interface ParsedQuery {
 const KIND_ALIASES: Record<string, FileKind> = {
   photo: 'photo',
   photos: 'photo',
+  pic: 'photo',
+  pics: 'photo',
   image: 'photo',
   images: 'photo',
   picture: 'photo',
@@ -50,6 +52,8 @@ const KIND_ALIASES: Record<string, FileKind> = {
   sound: 'audio',
   sounds: 'audio',
   voice: 'audio',
+  memo: 'audio',
+  memos: 'audio',
   music: 'audio',
   song: 'audio',
   songs: 'audio',
@@ -216,7 +220,7 @@ export function parseQuery(raw: string, options: { now?: number; folderId?: stri
       case 'before':
       case 'until': {
         const iso = parseDate(value, now);
-        if (iso) filters.dateTo = value.includes('-') && value.length <= 7 ? endOfMonthIso(iso) : iso;
+        if (iso) filters.dateTo = (value.includes('-') && value.length <= 7 ? endOfMonthIso(iso) : null) ?? iso;
         else errors.push(`Could not read the date "${value}". Use 2026-01-31, 2026-01 or 30d.`);
         break;
       }
@@ -243,17 +247,20 @@ export function parseQuery(raw: string, options: { now?: number; folderId?: stri
   };
 }
 
-/** Turns the parsed query into the backend request. */
+/**
+ * Turns the parsed query into the backend request. `extra` supplies defaults
+ * such as the configured per-kind limit; an explicit `limit:` token wins.
+ */
 export function toSearchRequest(parsed: ParsedQuery, extra: Partial<SearchRequest> = {}): SearchRequest {
   const filters = parsed.filters;
-  const request: SearchRequest = { query: parsed.text };
+  const request: SearchRequest = { ...extra, query: parsed.text };
   if (filters.kind) request.kind = filters.kind;
   if (filters.sort) request.sort = filters.sort;
   if (filters.folderId) request.folderId = filters.folderId;
   if (filters.dateFrom) request.dateFrom = filters.dateFrom;
   if (filters.dateTo) request.dateTo = filters.dateTo;
   if (filters.limit) request.limit = filters.limit;
-  return { ...request, ...extra };
+  return request;
 }
 
 /** Aliases the scope controls use when they write tokens into the query text. */

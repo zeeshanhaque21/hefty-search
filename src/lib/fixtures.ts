@@ -16,24 +16,35 @@ const PALETTE: Record<FileKind, [string, string]> = {
   document: ['#6b3a2b', '#e0a273'],
 };
 
-const GLYPH: Record<FileKind, string> = {
-  photo: '<rect x="6" y="8" width="20" height="16" rx="2"/><circle cx="12" cy="14" r="2.5"/>',
-  video: '<path d="M8 8l16 8-16 8z"/>',
-  audio: '<path d="M10 24V10l12-2v12"/><circle cx="8" cy="24" r="2.6"/><circle cx="20" cy="20" r="2.6"/>',
-  document: '<path d="M9 6h9l5 5v17H9z"/><path d="M18 6v5h5"/>',
+const KIND_MARK: Record<FileKind, string> = {
+  photo: 'M6 8h4v4H6z',
+  video: 'M6 7l6 4-6 4z',
+  audio: 'M6 10v4M9 8v8',
+  document: 'M6 7h5v6H6z',
 };
 
-/** Inline SVG so the preview never touches the network. */
+/**
+ * Inline SVG so the preview never touches the network. The shapes are abstract
+ * on purpose: a synthetic thumbnail should not be mistaken for real content.
+ */
 export function fixtureThumbnail(kind: FileKind, seed: string): string {
   const [from, to] = PALETTE[kind];
+  let hash = 0;
+  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) % 9973;
+  const bands = [0.18, 0.42, 0.66, 0.86];
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 32 32">`,
-    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">`,
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="0.6" y2="1">`,
     `<stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/>`,
     `</linearGradient></defs>`,
     `<rect width="32" height="32" fill="url(#g)"/>`,
-    `<g fill="none" stroke="rgba(255,255,255,0.72)" stroke-width="1.4" stroke-linejoin="round">${GLYPH[kind]}</g>`,
-    `<text x="4" y="30" font-family="monospace" font-size="3.4" fill="rgba(255,255,255,0.6)">${seed}</text>`,
+    ...bands.map((offset, index) => {
+      const lift = ((hash >> (index * 3)) % 7) / 10;
+      const y = offset * 32 + lift * 6;
+      return `<rect x="0" y="${y.toFixed(1)}" width="32" height="${(3 + lift * 5).toFixed(1)}" fill="rgba(255,255,255,${(0.1 + index * 0.05).toFixed(2)})"/>`;
+    }),
+    `<circle cx="${(6 + (hash % 20)).toFixed(1)}" cy="${(5 + (hash % 9)).toFixed(1)}" r="2.4" fill="rgba(255,255,255,0.5)"/>`,
+    `<g fill="rgba(255,255,255,0.62)">${KIND_MARK[kind]}</g>`,
     `</svg>`,
   ].join('');
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;

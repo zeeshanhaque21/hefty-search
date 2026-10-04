@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import type { FileKind } from '../lib/types';
 import { AudioIcon, PhotoIcon, TextIcon, VideoIcon } from './Icons';
@@ -22,14 +22,12 @@ interface ThumbProps {
  * the URL fails, the card shows the kind glyph instead of a broken image.
  */
 export function Thumb({ kind, url, alt, rounded = 10 }: ThumbProps) {
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [state, setState] = useState({ url, failed: false, loaded: false });
+  // Adjusting state during render when the source changes is the documented
+  // pattern and avoids a flash of the previous thumbnail.
+  if (state.url !== url) setState({ url, failed: false, loaded: false });
+  const { failed, loaded } = state;
   const Glyph = KIND_GLYPH[kind];
-
-  useEffect(() => {
-    setFailed(false);
-    setLoaded(false);
-  }, [url]);
 
   return (
     <span className="thumb" style={{ borderRadius: rounded }}>
@@ -40,8 +38,8 @@ export function Thumb({ kind, url, alt, rounded = 10 }: ThumbProps) {
           alt={alt}
           loading="lazy"
           decoding="async"
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => setState({ url, failed: false, loaded: true })}
+          onError={() => setState({ url, failed: true, loaded: false })}
         />
       ) : null}
       {(!url || failed || !loaded) && (

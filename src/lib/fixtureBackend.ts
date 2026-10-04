@@ -51,17 +51,27 @@ function cloneSettings(settings: Settings): Settings {
   return { ...settings };
 }
 
+/** Everything a fixture can be matched on: file name, snippet, vocabulary. */
+function haystack(result: SearchResult): string {
+  return `${result.name} ${result.snippet} ${fixtureWords(result).join(' ')}`.toLowerCase();
+}
+
 /**
  * Deterministic ranking so tests can assert on ordering without a real index.
  * Score is a ranking value, never presented as a probability.
  */
 export function scoreFixture(result: SearchResult, terms: string[]): number {
-  const haystack = `${result.name} ${result.snippet} ${fixtureWords(result).join(' ')}`.toLowerCase();
-  let score = result.score;
-  for (const term of terms) {
-    if (haystack.includes(term)) score += 0.08;
-  }
-  return Math.min(0.99, score);
+  if (terms.length === 0) return result.score;
+  const hay = haystack(result);
+  const matched = terms.filter((term) => hay.includes(term)).length;
+  return Math.min(0.99, result.score + 0.08 * matched);
+}
+
+/** How many query terms a fixture actually matched. */
+function matchCount(result: SearchResult, terms: string[]): number {
+  if (terms.length === 0) return 1;
+  const hay = haystack(result);
+  return terms.filter((term) => hay.includes(term)).length;
 }
 
 function matchesKind(result: SearchResult, kind?: FileKind): boolean {
@@ -93,8 +103,8 @@ export function filterFixtures(
     .filter((result) => matchesKind(result, request.kind))
     .filter((result) => matchesFolder(result, request.folderId))
     .filter((result) => matchesDate(result, request.dateFrom, request.dateTo))
-    .map((result) => ({ result, score: terms.length ? scoreFixture(result, terms) : result.score }))
-    .filter((entry) => terms.length === 0 || entry.score > resultFloor(entry.result.score));
+    .map((result) => ({ result, score: scoreFixture(result, terms), matched: matchCount(result, terms) }))
+    .filter((entry) => entry.matched > 0);
 
   const sort = request.sort ?? 'relevance';
   scored.sort((a, b) => {
@@ -119,11 +129,6 @@ export function filterFixtures(
     semanticReady: true,
     warnings: [],
   };
-}
-
-/** A hit must beat the fixture's own baseline relevance to be returned at all. */
-function resultFloor(baseline: number): number {
-  return baseline - 0.07;
 }
 
 export function createFixtureBackend(overrides: Partial<Backend> = {}): Backend {
@@ -213,7 +218,6 @@ export function createFixtureBackend(overrides: Partial<Backend> = {}): Backend 
         text: result.snippet,
         textKind: result.kind === 'document' ? 'text' : 'none',
         details: [
-          { label: 'Kind', value: result.kind },
           { label: 'Match', value: result.matchType },
           { label: 'Indexed id', value: result.id },
         ],

@@ -1,8 +1,10 @@
-import { forwardRef } from 'react';
+import { forwardRef, type ReactNode } from 'react';
 
 import { ClearIcon, FolderPlusIcon, ScanIcon, SearchIcon } from './Icons';
 
 interface SearchFieldProps {
+  /** Panel-level controls rendered on the right of the pill. */
+  extraActions?: ReactNode;
   value: string;
   caret: number;
   busy: boolean;
@@ -18,6 +20,7 @@ interface SearchFieldProps {
 
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
   {
+    extraActions,
     value,
     busy,
     onChange,
@@ -77,6 +80,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
       </div>
 
       <div className="pill-actions">
+        {extraActions}
         {showClear ? (
           <button type="button" className="pill-button" aria-label="Clear search" onClick={onClear}>
             <ClearIcon size={17} />

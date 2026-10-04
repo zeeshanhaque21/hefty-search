@@ -6,28 +6,20 @@ import { KIND_SINGULAR } from '../lib/query';
 import { MoreIcon } from './Icons';
 import { Thumb } from './Thumb';
 
-export type RowAction = 'open' | 'reveal' | 'copy-path' | 'rename' | 'remove-index';
+export type RowAction = 'open' | 'reveal' | 'copy-path' | 'remove-index';
 
 interface ResultCardProps {
   result: SearchResult;
   selected: boolean;
-  columns: number;
   renaming: boolean;
   onSelect(): void;
   onAction(action: RowAction): void;
+  onBeginRename(): void;
   onRename(value: string): void;
   onRenameCancel(): void;
   onAddToBackpack(): void;
   registerRef(node: HTMLButtonElement | null): void;
 }
-
-const MATCH_LABEL: Record<SearchResult['matchType'], string> = {
-  semantic: 'visual',
-  lexical: 'text',
-  ocr: 'OCR',
-  filename: 'name',
-  mixed: 'mixed',
-};
 
 export function ResultCard({
   result,
@@ -35,6 +27,7 @@ export function ResultCard({
   renaming,
   onSelect,
   onAction,
+  onBeginRename,
   onRename,
   onRenameCancel,
   onAddToBackpack,
@@ -133,7 +126,7 @@ export function ResultCard({
             <button type="button" role="menuitem" onClick={() => { closeMenu(); onAddToBackpack(); }}>
               Add to Backpack
             </button>
-            <button type="button" role="menuitem" onClick={() => { closeMenu(); onAction('rename'); }}>
+            <button type="button" role="menuitem" onClick={() => { closeMenu(); onBeginRename(); }}>
               Rename
             </button>
             <button
@@ -150,5 +143,3 @@ export function ResultCard({
     </div>
   );
 }
-
-export { MATCH_LABEL };

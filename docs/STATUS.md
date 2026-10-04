@@ -7,7 +7,8 @@ Date: 2026-10-04.
 The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Three Space Bunny builders are active in one leased worktree with disjoint ownership.
-Muse Spark 1.3 Free independent review is pending implementation artifacts.
+The first frontend implementation passed coordinator-run development checks, then failed independent Muse review.
+The UI builder is repairing the nine reviewed defects with regression coverage.
 
 The first source-independent Muse review is saved in docs/reviews/000-contract-review.md.
 The coordinator tightened contracts and acceptance criteria in response; source/runtime conformance remains pending.
@@ -19,7 +20,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | In progress | Space Bunny UI |
+| Frontend and desktop search UX | Development checks green; independent review FAIL; repairs active | Space Bunny UI |
 | Tauri backend and encrypted index | In progress | Space Bunny backend |
 | Portable local inference and verified model setup | In progress | Space Bunny inference |
 | Integration and native macOS validation | Pending first working slice | Coordinator |
@@ -28,6 +29,17 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Windows runtime validation | Explicitly deferred by user | Later validation |
 
 No semantic search, native build, or visual parity test is reported as passed yet.
+
+## Frontend gate and independent review
+
+The coordinator ran typecheck, lint, 93 unit/component tests, and the web build successfully.
+Exact results are saved in docs/verification/gate-20261004T090129Z.json.
+These checks exercise the frontend and synthetic fixture seam, not native indexing or semantic search.
+Fresh Muse review is saved in docs/reviews/001-ui-review.md and independently reran the same 93 tests successfully.
+The review found broken folder/date scope wiring, stale preview responses, poll-triggered searches, and six smaller interaction/hardening defects.
+Space Bunny is reproducing and repairing all nine findings; fresh re-review remains required.
+Available public reference captures do not match the current opaque browser panel, so visual fidelity remains failed rather than passed.
+The frontend CI workflow checks type safety, lint, tests, and web build only; it does not prove desktop or semantic behavior.
 
 ## Prepared test data
 

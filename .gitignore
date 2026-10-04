@@ -17,3 +17,8 @@ docs/references/
 *.sqlite*
 *.log
 .DS_Store
+test-results/
+playwright-report/
+*.bak
+*.bak[0-9]*
+src-tauri/gen/

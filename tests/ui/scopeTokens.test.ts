@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseQuery, readFilterToken, setFilterToken, toSearchRequest } from '../../src/lib/query';
+import { filterFixtures } from '../../src/lib/fixtureBackend';
+import type { FolderSummary } from '../../src/lib/types';
+
+const FOLDERS: FolderSummary[] = [
+  { id: 'f-pics', path: '/Users/me/Pictures', fileCount: 4, status: 'ready' },
+  { id: 'f-docs', path: '/Users/me/Documents', fileCount: 2, status: 'ready' },
+];
+
+describe('F1 scope tokens use the aliases the parser accepts', () => {
+  it('writes in:, after:, before: rather than slot names', () => {
+    expect(setFilterToken('bridge', 'folderTerm', 'Pictures')).toBe('bridge in:Pictures');
+    expect(setFilterToken('bridge', 'dateFrom', '7d')).toBe('bridge after:7d');
+    expect(setFilterToken('bridge', 'dateTo', '2025')).toBe('bridge before:2025');
+    expect(setFilterToken('bridge', 'kind', 'photo')).toBe('bridge type:photo');
+    expect(setFilterToken('bridge', 'sort', 'newest')).toBe('bridge sort:newest');
+  });
+
+  it('round trips every slot back through the parser', () => {
+    const slots = [
+      ['kind', 'photo'],
+      ['sort', 'newest'],
+      ['folderTerm', 'Pictures'],
+      ['dateFrom', '7d'],
+      ['dateTo', '2025'],
+      ['limit', '25'],
+    ] as const;
+    for (const [slot, value] of slots) {
+      const text = setFilterToken('bridge', slot, value);
+      const parsed = parseQuery(text, { now: Date.parse('2026-10-04T00:00:00Z') });
+      expect(parsed.text, `${slot} must not leak into free text`).toBe('bridge');
+      expect(parsed.errors, `${slot} must not error`).toEqual([]);
+      expect(readFilterToken(text, slot), `${slot} must read back`).toBe(value);
+    }
+  });
+
+  it('removes each slot with either alias', () => {
+    expect(setFilterToken('bridge in:Pictures', 'folderTerm', null)).toBe('bridge');
+    expect(setFilterToken('bridge after:7d', 'dateFrom', null)).toBe('bridge');
+    expect(setFilterToken('bridge before:2025', 'dateTo', null)).toBe('bridge');
+  });
+
+  it('never duplicates a token when the slot is set twice', () => {
+    const once = setFilterToken('bridge in:Pictures', 'folderTerm', 'Documents');
+    const twice = setFilterToken(once, 'folderTerm', 'Pictures');
+    expect(twice.match(/in:/g)).toHaveLength(1);
+    expect(readFilterToken(twice, 'folderTerm')).toBe('Pictures');
+  });
+});
+
+describe('F1 typed in: resolves to a real folder id', () => {
+  it('matches a chosen folder by exact basename', () => {
+    const request = toSearchRequest(parseQuery('bridge in:Pictures'), { folders: FOLDERS });
+    expect(request.folderId).toBe('f-pics');
+  });
+
+  it('matches case-insensitively on the basename', () => {
+    expect(toSearchRequest(parseQuery('bridge in:pictures'), { folders: FOLDERS }).folderId).toBe('f-pics');
+  });
+
+  it('matches on a full path', () => {
+    const request = toSearchRequest(parseQuery('bridge in:/Users/me/Documents'), { folders: FOLDERS });
+    expect(request.folderId).toBe('f-docs');
+  });
+
+  it('matches on a folder id', () => {
+    expect(toSearchRequest(parseQuery('bridge in:f-docs'), { folders: FOLDERS }).folderId).toBe('f-docs');
+  });
+
+  it('refuses an unknown folder instead of searching everything', () => {
+    const request = toSearchRequest(parseQuery('bridge in:Nope'), { folders: FOLDERS });
+    expect(request.folderId).toBeUndefined();
+    expect(request.invalidFolderTerm).toBe('Nope');
+  });
+
+  it('refuses an ambiguous term instead of guessing', () => {
+    const ambiguous = [
+      { id: 'a', path: '/Users/me/Pictures', fileCount: 0, status: 'ready' as const },
+      { id: 'b', path: '/Users/me/Backup/Pictures', fileCount: 0, status: 'ready' as const },
+    ];
+    const request = toSearchRequest(parseQuery('bridge in:Pictures'), { folders: ambiguous });
+    expect(request.folderId).toBeUndefined();
+    expect(request.invalidFolderTerm).toBe('Pictures');
+  });
+
+  it('does not invent a backend key for the folder term', () => {
+    const request = toSearchRequest(parseQuery('bridge in:Pictures'), { folders: FOLDERS });
+    expect(Object.keys(request).sort()).toEqual(['folderId', 'query']);
+  });
+
+  it('constrains a real filter through the request', () => {
+    const request = toSearchRequest(parseQuery('invoice in:Pictures'), { folders: FOLDERS });
+    expect(request.folderId).toBe('f-pics');
+    const fixtures = [
+      { id: '1', path: '/a/x.png', name: 'x.png', kind: 'photo' as const, score: 0.5, matchType: 'semantic' as const, snippet: '', folderId: 'f-pics' },
+      { id: '2', path: '/b/y.png', name: 'y.png', kind: 'photo' as const, score: 0.5, matchType: 'semantic' as const, snippet: '', folderId: 'other' },
+    ];
+    expect(filterFixtures(request, fixtures).results.map((r) => r.id)).toEqual(['1']);
+  });
+});

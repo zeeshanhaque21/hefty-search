@@ -48,9 +48,8 @@ function messageOf(error: unknown): string {
 }
 
 export function usePanel() {
-  const backendRef = useRef<Backend | null>(null);
-  if (!backendRef.current) backendRef.current = resolveBackend();
-  const backend = backendRef.current;
+  // Resolved once per mount. A ref read during render is what this replaced.
+  const [backend] = useState<Backend>(() => resolveBackend());
 
   const [appState, setAppState] = useState<AppState | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -119,17 +118,16 @@ export function usePanel() {
   }, [settings?.reducedMotion, settings]);
 
   // Poll while something is actually moving, so the panel does not chatter.
+  const indexingBusy = appState?.indexing.status === 'running';
+  const modelsBusy = appState?.models.downloading === true;
+
   useEffect(() => {
-    const indexing = appState?.indexing;
-    const models = appState?.models;
-    const busy =
-      indexing?.status === 'running' || indexing?.status === 'pending' || models?.downloading === true;
-    if (!busy) return undefined;
+    if (!indexingBusy && !modelsBusy) return undefined;
     const timer = window.setInterval(() => {
       void refreshState();
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [appState?.indexing?.status, appState?.models?.downloading, refreshState]);
+  }, [indexingBusy, modelsBusy, refreshState]);
 
   const parsed = useMemo(() => parseQuery(query), [query]);
 
@@ -153,7 +151,9 @@ export function usePanel() {
     }
     setSearching(true);
     try {
-      const next = await backend.search(toSearchRequest(local));
+      const next = await backend.search(
+        toSearchRequest(local, { limit: appState?.settings.resultsPerGroup }),
+      );
       if (requestSeq.current !== seq) return;
       setResponse(next);
       setSelectedId((current) => {
@@ -168,7 +168,7 @@ export function usePanel() {
     } finally {
       if (requestSeq.current === seq) setSearching(false);
     }
-  }, [backend, query]);
+  }, [appState, backend, query]);
 
   // Debounced search. An empty query still searches so the panel can show the
   // freshly indexed library instead of a dead field.
@@ -345,6 +345,12 @@ export function usePanel() {
     });
   }, []);
 
+  const removeFromBackpack = useCallback((resultId: string) => {
+    setBackpack((current) => current.filter((entry) => entry.id !== resultId));
+  }, []);
+
+  const dismissNotice = useCallback(() => setNotice(null), []);
+
   const clearBackpack = useCallback(() => setBackpack([]), []);
 
   const commandHost = useMemo<CommandHost>(
@@ -396,7 +402,9 @@ export function usePanel() {
       setReducedMotion: (reduced: boolean) => patchSettings({ reducedMotion: reduced }),
       setPeopleEnabled: (enabled: boolean) => patchSettings({ peopleEnabled: enabled }),
       setIndexingMode: (mode: 'watch' | 'manual') => patchSettings({ indexingMode: mode }),
-      refreshState,
+      refreshState: async () => {
+        await refreshState();
+      },
       addFoldersViaPicker,
       applyState: (state: AppState) => setAppState(state),
       backendSupportsPeople: () => PEOPLE_SEARCH_AVAILABLE,
@@ -446,9 +454,11 @@ export function usePanel() {
     setPanelOpen,
     backpack,
     addToBackpack,
+    removeFromBackpack,
     clearBackpack,
     notice,
     notify,
+    dismissNotice,
     renamingId,
     setRenamingId,
     runSearch,

@@ -7,6 +7,7 @@
 
 import type {
   AppState,
+  ModelStatus,
   PreviewPayload,
   SearchRequest,
   SearchResponse,

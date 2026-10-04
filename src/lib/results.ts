@@ -48,7 +48,9 @@ export type RowMove = 'next' | 'previous' | 'row-next' | 'row-previous';
 /** Resulting cursor position, clamped into range. `columns` is the visible row width. */
 export function moveCursor(current: number, total: number, move: RowMove, columns: number): number {
   if (total <= 0) return -1;
-  const at = current < 0 ? 0 : current;
+  // Nothing selected yet: any move lands on the first result.
+  if (current < 0) return 0;
+  const at = current;
   const cols = Math.max(1, columns);
   switch (move) {
     case 'next':
@@ -65,6 +67,5 @@ export function moveCursor(current: number, total: number, move: RowMove, column
 /** Largest number of cards visible in one row at the current panel width. */
 export function columnsForWidth(panelWidth: number, cardWidth: number, gap: number): number {
   if (cardWidth <= 0) return 1;
-  const usable = Math.max(cardWidth, panelWidth - cardWidth);
-  return Math.max(1, Math.floor((usable + gap) / (cardWidth + gap)));
+  return Math.max(1, Math.floor((panelWidth + gap) / (cardWidth + gap)));
 }

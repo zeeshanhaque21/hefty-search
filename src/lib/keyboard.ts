@@ -21,6 +21,8 @@ export interface KeyContext {
   shift: boolean;
   commandMode: boolean;
   suggestionsOpen: boolean;
+  /** True while a `type:`/`kind:` token is being typed at the caret. */
+  hasKindToken: boolean;
   hasResults: boolean;
   hasSelection: boolean;
   previewOpen: boolean;
@@ -90,15 +92,17 @@ export function resolveKey(context: KeyContext): KeyAction | null {
 
   // Field focus.
   if (alt && key === ' ') return { type: 'preview-toggle' };
-  if (alt && (key === 'ArrowDown' || key === 'ArrowUp')) {
-    return key === 'ArrowDown' ? { type: 'move-row-next' } : { type: 'move-row-previous' };
+  if (alt && (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft')) {
+    return key === 'ArrowDown' || key === 'ArrowRight'
+      ? { type: 'move-row-next' }
+      : { type: 'move-row-previous' };
   }
   if (key === 'Enter') {
     if (context.suggestionsOpen) return { type: 'accept' };
     if (meta) return { type: 'open' };
     return context.hasSelection ? { type: 'open' } : null;
   }
-  if (key === 'Tab') return { type: 'complete-kind' };
+  if (key === 'Tab') return context.hasKindToken ? { type: 'complete-kind' } : null;
   if (key === 'ArrowDown' || key === 'ArrowUp') {
     if (!context.hasResults) return null;
     return { type: key === 'ArrowDown' ? 'move-next' : 'move-previous' };
