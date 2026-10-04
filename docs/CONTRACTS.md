@@ -5,7 +5,7 @@ Builders must report proposed changes before altering another lane's interfaces.
 
 ## File ownership
 
-- UI builder: src/**, index.html, frontend test files, public/** excluding copied reference assets.
+- UI builder: src/**, index.html, tests/ui/**, public/** excluding copied reference assets, package.json, pnpm-lock.yaml, tsconfig*.json, vite.config.ts, and eslint.config.js.
 - Backend builder: src-tauri/**, backend integration tests, excluding root frontend manifests.
 - Inference builder: crates/inference/** and model-setup tooling under scripts/models/**.
 - Coordinator: root manifests/configuration, docs/**, scripts/verification/**, GitHub tracking, integration, commits.
@@ -44,8 +44,12 @@ The UI must handle unavailable or evolving backend state without pretending it i
 
 ## Inference Rust API
 
-Expose a public InferenceEngine with an explicit model-root configuration.
-Expose ModelStatus, an error type, and typed methods for visual text query, image embedding, document text embedding, and document query embedding.
-The inference builder must publish the exact Rust signatures early in docs owned by its crate.
+The crate package is hefty-inference and its Rust module is hefty_inference.
+InferenceEngine::new(model_root: PathBuf) constructs an unloaded engine.
+status(&self) returns ModelStatus with ready, downloading, progress, and message fields using camelCase serialization.
+load(&mut self) returns Result<(), InferenceError>.
+embed_visual_query(&mut self, text: &str), embed_image(&mut self, path: &Path), embed_text_query(&mut self, text: &str), and embed_document(&mut self, text: &str) return Result<Vec<f32>, InferenceError>.
+prepare_models(model_root: &Path, progress: impl FnMut(ModelProgress)) returns Result<(), InferenceError> and verifies every required download.
+ModelProgress has downloaded_bytes, total_bytes, and message fields.
 The backend builder must adapt to those signatures rather than edit the inference crate.
 Model download must use pinned manifest digests and remain separate from ordinary search execution.
