@@ -10,7 +10,7 @@
 //! PDFs without a text layer route here through the indexer.
 
 use super::Extracted;
-use crate::error::{ErrorKind, HeftyError, Result};
+use crate::error::{ErrorKind, ErrorKindMessage, HeftyError, Result};
 use std::path::Path;
 use std::process::Command;
 
@@ -105,7 +105,7 @@ fn run_helper(helper: &Path, path: &Path, mode: &str) -> Result<Extracted> {
 
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
-        let parsed: HelperOutput = serde_json::from_slice(&detail).ok();
+        let parsed: Option<HelperOutput> = serde_json::from_str(&detail).ok();
         let msg = parsed
             .and_then(|p| p.error)
             .unwrap_or_else(|| detail.trim().chars().take(160).collect());

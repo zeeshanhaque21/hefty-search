@@ -99,6 +99,20 @@ pub fn xml_text(xml: &str, out: &mut String, budget: usize) {
     }
 }
 
+/// List entry names in the archive.
+///
+/// Collected eagerly because `ZipArchive::by_index` borrows the archive, which a
+/// `filter_map` closure cannot hand out.
+fn entry_names(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<String> {
+    let mut names = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            names.push(entry.name().to_string());
+        }
+    }
+    names
+}
+
 /// Open a ZIP with hard caps applied.
 fn open_bounded(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let file = std::fs::File::open(path)
@@ -119,10 +133,14 @@ fn open_bounded(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
         )
         .with_path(path));
     }
-    let total: u64 = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok())
-        .map(|f| f.size())
-        .sum();
+    // Sizes are read through a loop rather than an iterator chain, because
+    // `by_index` borrows the archive and cannot escape a closure body.
+    let mut total: u64 = 0;
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            total = total.saturating_add(entry.size());
+        }
+    }
     if total > MAX_TOTAL_UNCOMPRESSED {
         return Err(HeftyError::new(
             ErrorKind::Extraction,
@@ -228,7 +246,9 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
         "xlsx" => {
             let shared = read_entry(&mut archive, "xl/sharedStrings.xml", MAX_ENTRY_UNCOMPRESSED as usize)
                 .unwrap_or_default();
-            let mut strings = Vec::new();
+            // Shared strings are addressed by index from the sheets, so their
+            // literal values are surfaced alongside the inline numbers.
+            let mut strings = String::new();
             xml_text(&shared, &mut strings, budget);
             // Inline values plus numbers; shared strings are addressed by index
             // so surface the literal strings, which is what a keyword match needs.
@@ -255,15 +275,12 @@ pub fn extract_ooxml_or_epub(path: &Path, ext: &str) -> Result<Extracted> {
                 opf = resolve("", t);
             }
             if opf.is_none() {
-                opf = Some(
-                    (0..archive.len())
-                        .filter_map(|i| archive.by_index(i).ok())
-                        .map(|f| f.name().to_string())
-                        .find(|n| n.ends_with(".opf"))?,
-                );
+                opf = (0..archive.len())
+                    .filter_map(|i| archive.by_index(i).ok())
+                    .map(|f| f.name().to_string())
+                    .find(|n| n.ends_with(".opf"));
             }
-            let opf = opf.ok_or_else(|| malformed(path, "it has no OPF package document"))?;
-            let opf_xml = read_entry(&mut archive, &opf, MAX_ENTRY_UNCOMPRESSED as usize)
+            let opf = opf.ok_or_else(|| malformed(path, "it has no OPF package document"))?;            let opf_xml = read_entry(&mut archive, &opf, MAX_ENTRY_UNCOMPRESSED as usize)
                 .ok_or_else(|| malformed(path, "its OPF package document is unreadable"))?;
 
             let mut docs: Vec<String> = Vec::new();

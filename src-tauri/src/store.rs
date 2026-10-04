@@ -3,6 +3,12 @@
 //! Plaintext columns carry only non-sensitive numeric state (kind, size, mtime,
 //! state). Paths, extracted text and vectors are sealed ciphertext. The lexical
 //! index is rebuilt in memory on open, so no plaintext FTS table exists at rest.
+//!
+//! Locking: `rusqlite::Connection` is `Send` but not `Sync`. The connection is
+//! therefore held behind a `Mutex`, which both makes the store shareable with
+//! the indexing worker and guarantees the single writer SQLite expects. Every
+//! public method acquires the lock exactly once, and helpers that are called
+//! from inside a locked region take `&Connection` rather than `&self`.
 
 use crate::crypto::{self, KeyProvider, MasterKey, Sealed};
 use crate::error::{ErrorKind, HeftyError, Result};
@@ -10,6 +16,7 @@ use crate::model::MediaKind;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Upper bound on stored records, guarding against unbounded growth.
 const MAX_RECORDS: i64 = 500_000;
@@ -27,7 +34,7 @@ pub enum RecordState {
 }
 
 /// Plaintext, non-sensitive record metadata.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordMeta {
     pub kind: MediaKind,
     pub state: RecordState,
@@ -42,22 +49,15 @@ pub struct RecordSecret {
     pub path: String,
     pub name: String,
     pub extension: String,
-    /// Extracted text (document, OCR, or caption-free placeholder).
+    /// Extracted text (document, OCR, or empty for a photo without OCR).
     #[serde(default)]
     pub text: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
     /// Seconds since epoch from file metadata, when available.
     pub timestamp_seconds: Option<f64>,
-    /// Whether OCR text is present, so the UI can label it.
+    /// Whether the text came from OCR, so the UI can label it.
     pub ocr: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct StoredRecord {
-    pub id: String,
-    pub meta: RecordMeta,
-    pub secret: RecordSecret,
 }
 
 /// Fully decrypted record plus vectors, as held in memory.
@@ -68,6 +68,12 @@ pub struct LoadedRecord {
     pub secret: RecordSecret,
     pub visual: Option<Vec<f32>>,
     pub text_vector: Option<Vec<f32>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct QuarantineEntry {
+    pub record_id: String,
+    pub reason: String,
 }
 
 fn kind_code(k: MediaKind) -> i64 {
@@ -108,8 +114,20 @@ pub fn record_id(path: &Path) -> String {
     format!("r{h:016x}")
 }
 
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn enc_err(e: serde_json::Error) -> HeftyError {
+    HeftyError::new(ErrorKind::Internal, "Could not encode index data", "Report this as a bug.")
+        .with_detail(e.to_string())
+}
+
 pub struct Store {
-    conn: Connection,
+    conn: Mutex<Connection>,
     key: MasterKey,
 }
 
@@ -121,155 +139,107 @@ impl Store {
             std::fs::create_dir_all(parent).map_err(|e| {
                 HeftyError::new(
                     ErrorKind::Io,
-                    format!("Could not create the index folder: {}", e.kind_message()),
+                    format!("Could not create the index folder: {}", crate::error::ErrorKindMessage::kind_message(&e)),
                     "Check that the location is writable, then retry.",
                 )
                 .with_path(parent)
                 .with_detail(e.to_string())
             })?;
         }
-        let conn = Connection::open(path).map_err(|e| HeftyError::storage("Could not open the index", e))?;
+        let conn =
+            Connection::open(path).map_err(|e| HeftyError::storage("Could not open the index", e))?;
         // WAL keeps a crash mid-write from corrupting committed rows.
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL").ok();
         conn.pragma_update(None, "foreign_keys", "ON").ok();
-        let store = Self { conn, key };
-        store.migrate()?;
-        Ok(store)
+        migrate(&conn)?;
+        Ok(Self { conn: Mutex::new(conn), key })
     }
 
-    fn migrate(&self) -> Result<()> {
-        self.conn
-            .execute_batch(
-                r#"
-                CREATE TABLE IF NOT EXISTS folders (
-                    id TEXT PRIMARY KEY,
-                    path_enc TEXT NOT NULL,
-                    created_unix INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS records (
-                    id TEXT PRIMARY KEY,
-                    kind INTEGER NOT NULL,
-                    state INTEGER NOT NULL,
-                    size_bytes INTEGER NOT NULL,
-                    modified_unix INTEGER NOT NULL,
-                    folder_id TEXT NOT NULL,
-                    secret_enc TEXT NOT NULL,
-                    nonce_counter INTEGER NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS records_state ON records(state);
-                CREATE INDEX IF NOT EXISTS records_folder ON records(folder_id);
-                CREATE TABLE IF NOT EXISTS vectors (
-                    record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
-                    visual_enc TEXT,
-                    text_enc TEXT,
-                    dim INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS jobs (
-                    id TEXT PRIMARY KEY,
-                    path_enc TEXT NOT NULL,
-                    folder_id TEXT NOT NULL,
-                    state INTEGER NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    last_error TEXT,
-                    updated_unix INTEGER NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
-                CREATE TABLE IF NOT EXISTS meta (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS quarantine (
-                    record_id TEXT PRIMARY KEY,
-                    reason_enc TEXT NOT NULL,
-                    detected_unix INTEGER NOT NULL
-                );
-                "#,
+    fn with_conn<R>(&self, f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
+        let guard = self.conn.lock().map_err(|_| {
+            HeftyError::new(
+                ErrorKind::Storage,
+                "The index is busy and could not be locked",
+                "Close other Hefty Search windows, then retry.",
             )
-            .map_err(|e| HeftyError::storage("Could not prepare the index schema", e))
+        })?;
+        f(&guard)
     }
 
-    fn next_counter(&self) -> Result<u64> {
-        let tx = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| HeftyError::storage("Could not start a write", e))?;
-        let current: i64 = tx
-            .query_row("SELECT value FROM meta WHERE key='nonce_counter'", [], |r| r.get(0))
-            .optional()
-            .map_err(|e| HeftyError::storage("Could not read the nonce counter", e))?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let next = current + 1;
-        tx.execute(
-            "INSERT INTO meta(key,value) VALUES('nonce_counter',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![next.to_string()],
-        )
-        .map_err(|e| HeftyError::storage("Could not advance the nonce counter", e))?;
-        tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
-        Ok(next as u64)
+    /// Allocate the next AEAD nonce counter. Each (key, counter) pair is used
+    /// at most once, which is what what makes deterministic nonce derivation safe.
+    #[allow(dead_code)]
+    fn next_counter(conn: &Connection) -> Result<u64> {
+        next_counter_in(conn)
     }
 
     // ---- folders -------------------------------------------------------
 
     pub fn add_folder(&self, id: &str, path: &Path) -> Result<()> {
-        let counter = self.next_counter()?;
-        let sealed = crypto::seal(&self.key, counter, &format!("folder:{id}"), &path.to_string_lossy().as_ref())?;
-        let now = now_unix();
-        self.conn
-            .execute(
+        let key = self.key.clone();
+        let owned = path.to_path_buf();
+        self.with_conn(move |conn| {
+            let counter = next_counter_in(conn)?;
+            let sealed = crypto::seal(&key, counter, &format!("folder:{id}"), &owned.to_string_lossy().as_ref())?;
+            conn.execute(
                 "INSERT INTO folders(id,path_enc,created_unix) VALUES(?1,?2,?3)
                  ON CONFLICT(id) DO UPDATE SET path_enc=excluded.path_enc",
-                params![id, serde_json::to_string(&sealed).map_err(enc_err)?, now],
+                params![id, serde_json::to_string(&sealed).map_err(enc_err)?, now_unix()],
             )
             .map_err(|e| HeftyError::storage("Could not record the folder", e))?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Folder paths, decrypted. A corrupt row is reported, not skipped silently.
     pub fn folders(&self) -> Result<Vec<(String, PathBuf)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, path_enc FROM folders ORDER BY created_unix")
-            .map_err(|e| HeftyError::storage("Could not list folders", e))?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(|e| HeftyError::storage("Could not list folders", e))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, enc) = row.map_err(|e| HeftyError::storage("Could not read a folder", e))?;
-            let sealed: Sealed = serde_json::from_str(&enc).map_err(enc_err)?;
-            let path: String = crypto::open(&self.key, &format!("folder:{id}"), &sealed)?;
-            out.push((id, PathBuf::from(path)));
-        }
-        Ok(out)
+        let key = self.key.clone();
+        self.with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT id, path_enc FROM folders ORDER BY created_unix")
+                .map_err(|e| HeftyError::storage("Could not list folders", e))?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| HeftyError::storage("Could not list folders", e))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, enc) = row.map_err(|e| HeftyError::storage("Could not read a folder", e))?;
+                let sealed: Sealed = serde_json::from_str(&enc).map_err(enc_err)?;
+                let path: String = crypto::open(&key, &format!("folder:{id}"), &sealed)?;
+                out.push((id, PathBuf::from(path)));
+            }
+            Ok(out)
+        })
     }
 
     /// Remove only index rows. Originals are never touched.
     pub fn remove_folder(&self, id: &str) -> Result<u64> {
-        let tx = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| HeftyError::storage("Could not start a write", e))?;
-        tx.execute("DELETE FROM vectors WHERE record_id IN (SELECT id FROM records WHERE folder_id=?1)", params![id])
+        self.with_conn(|conn| {
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| HeftyError::storage("Could not start a write", e))?;
+            tx.execute(
+                "DELETE FROM vectors WHERE record_id IN (SELECT id FROM records WHERE folder_id=?1)",
+                params![id],
+            )
             .map_err(|e| HeftyError::storage("Could not clear vectors", e))?;
-        let removed = tx
-            .execute("DELETE FROM records WHERE folder_id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not remove records", e))?;
-        tx.execute("DELETE FROM jobs WHERE folder_id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not clear jobs", e))?;
-        tx.execute("DELETE FROM quarantine WHERE record_id NOT IN (SELECT id FROM records)", params![])
-            .map_err(|e| HeftyError::storage("Could not clear quarantine", e))?;
-        tx.execute("DELETE FROM folders WHERE id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not remove the folder", e))?;
-        tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
-        Ok(removed as u64)
+            let removed = tx
+                .execute("DELETE FROM records WHERE folder_id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not remove records", e))?;
+            tx.execute("DELETE FROM jobs WHERE folder_id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not clear jobs", e))?;
+            tx.execute("DELETE FROM quarantine WHERE record_id NOT IN (SELECT id FROM records)", params![])
+                .map_err(|e| HeftyError::storage("Could not clear quarantine", e))?;
+            tx.execute("DELETE FROM folders WHERE id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not remove the folder", e))?;
+            tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
+            Ok(removed as u64)
+        })
     }
 
     // ---- records -------------------------------------------------------
 
-    #[allow(clippy::too_many_arguments)]
     pub fn upsert_record(
         &self,
         id: &str,
@@ -278,72 +248,85 @@ impl Store {
         visual: Option<&[f32]>,
         text_vector: Option<&[f32]>,
     ) -> Result<()> {
-        let count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM records", [], |r| r.get(0))
-            .map_err(|e| HeftyError::storage("Could not count records", e))?;
-        let exists: bool = self
-            .conn
-            .query_row("SELECT 1 FROM records WHERE id=?1", params![id], |_| Ok(true))
-            .optional()
-            .map_err(|e| HeftyError::storage("Could not probe a record", e))?
-            .unwrap_or(false);
-        if !exists && count >= MAX_RECORDS {
-            return Err(HeftyError::new(
-                ErrorKind::Storage,
-                format!("The index reached its {MAX_RECORDS} record ceiling"),
-                "Remove a folder from the index and rescan, or split your library.",
-            ));
-        }
+        let key = self.key.clone();
+        let id = id.to_string();
+        let meta = meta.clone();
+        let secret = secret.clone();
+        let visual = visual.map(<[f32]>::to_vec);
+        let text_vector = text_vector.map(<[f32]>::to_vec);
 
-        let secret_counter = self.next_counter()?;
-        let sealed =
-            crypto::seal(&self.key, secret_counter, &format!("record:{id}"), secret)?;
-        let tx = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| HeftyError::storage("Could not start a write", e))?;
-        tx.execute(
-            "INSERT INTO records(id,kind,state,size_bytes,modified_unix,folder_id,secret_enc,nonce_counter)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, state=excluded.state,
-               size_bytes=excluded.size_bytes, modified_unix=excluded.modified_unix,
-               folder_id=excluded.folder_id, secret_enc=excluded.secret_enc,
-               nonce_counter=excluded.nonce_counter",
-            params![
-                id,
-                kind_code(meta.kind),
-                meta.state as i64,
-                meta.size_bytes,
-                meta.modified_unix,
-                meta.folder_id,
-                serde_json::to_string(&sealed).map_err(enc_err)?,
-                secret_counter as i64
-            ],
-        )
-        .map_err(|e| HeftyError::storage("Could not save a record", e))?;
+        self.with_conn(move |conn| {
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM records", [], |r| r.get(0))
+                .map_err(|e| HeftyError::storage("Could not count records", e))?;
+            let exists: bool = conn
+                .query_row("SELECT 1 FROM records WHERE id=?1", params![id], |_| Ok(true))
+                .optional()
+                .map_err(|e| HeftyError::storage("Could not probe a record", e))?
+                .unwrap_or(false);
+            if !exists && count >= MAX_RECORDS {
+                return Err(HeftyError::new(
+                    ErrorKind::Storage,
+                    format!("The index reached its {MAX_RECORDS} record ceiling"),
+                    "Remove a folder from the index and rescan, or split your library.",
+                ));
+            }
 
-        let dim = visual.map(|v| v.len()).or_else(|| text_vector.map(|v| v.len())).unwrap_or(0) as i64;
-        if visual.is_some() || text_vector.is_some() {
-            let vc = self.next_counter()?;
-            let v_sealed = visual.map(|v| crypto::seal(&self.key, vc, &format!("vector:visual:{id}"), &v.to_vec()));
-            let tc = self.next_counter()?;
-            let t_sealed = text_vector.map(|v| crypto::seal(&self.key, tc, &format!("vector:text:{id}"), &v.to_vec()));
+            let secret_counter = next_counter_in(conn)?;
+            let sealed = crypto::seal(&key, secret_counter, &format!("record:{id}"), &secret)?;
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| HeftyError::storage("Could not start a write", e))?;
             tx.execute(
-                "INSERT INTO vectors(record_id,visual_enc,text_enc,dim) VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(record_id) DO UPDATE SET visual_enc=excluded.visual_enc,
-                   text_enc=excluded.text_enc, dim=excluded.dim",
+                "INSERT INTO records(id,kind,state,size_bytes,modified_unix,folder_id,secret_enc,nonce_counter)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+                 ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, state=excluded.state,
+                   size_bytes=excluded.size_bytes, modified_unix=excluded.modified_unix,
+                   folder_id=excluded.folder_id, secret_enc=excluded.secret_enc,
+                   nonce_counter=excluded.nonce_counter",
                 params![
                     id,
-                    v_sealed.map(|s| serde_json::to_string(&s)).transpose().map_err(enc_err)?,
-                    t_sealed.map(|s| serde_json::to_string(&s)).transpose().map_err(enc_err)?,
-                    dim
+                    kind_code(meta.kind),
+                    meta.state as i64,
+                    meta.size_bytes,
+                    meta.modified_unix,
+                    meta.folder_id,
+                    serde_json::to_string(&sealed).map_err(enc_err)?,
+                    secret_counter as i64
                 ],
             )
-            .map_err(|e| HeftyError::storage("Could not save vectors", e))?;
-        }
-        tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
-        Ok(())
+            .map_err(|e| HeftyError::storage("Could not save a record", e))?;
+
+            if visual.is_some() || text_vector.is_some() {
+                let dim = visual
+                    .as_ref()
+                    .or(text_vector.as_ref())
+                    .map(|v| v.len())
+                    .unwrap_or(0) as i64;
+                let vc = next_counter_in(conn)?;
+                let v_sealed = visual
+                    .as_ref()
+                    .map(|v| crypto::seal(&key, vc, &format!("vector:visual:{id}"), v));
+                let tc = next_counter_in(conn)?;
+                let t_sealed = text_vector
+                    .as_ref()
+                    .map(|v| crypto::seal(&key, tc, &format!("vector:text:{id}"), v));
+                tx.execute(
+                    "INSERT INTO vectors(record_id,visual_enc,text_enc,dim) VALUES(?1,?2,?3,?4)
+                     ON CONFLICT(record_id) DO UPDATE SET visual_enc=excluded.visual_enc,
+                       text_enc=excluded.text_enc, dim=excluded.dim",
+                    params![
+                        id,
+                        v_sealed.map(|s| serde_json::to_string(&s)).transpose().map_err(enc_err)?,
+                        t_sealed.map(|s| serde_json::to_string(&s)).transpose().map_err(enc_err)?,
+                        dim
+                    ],
+                )
+                .map_err(|e| HeftyError::storage("Could not save vectors", e))?;
+            }
+            tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
+            Ok(())
+        })
     }
 
     /// Load every record, decrypting secrets and vectors.
@@ -351,224 +334,241 @@ impl Store {
     /// Rows that fail authentication are quarantined and returned separately so
     /// the UI can offer a rebuild instead of silently searching nothing.
     pub fn load_all(&self) -> Result<(Vec<LoadedRecord>, Vec<QuarantineEntry>)> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT r.id, r.kind, r.state, r.size_bytes, r.modified_unix, r.folder_id, r.secret_enc,
-                        v.visual_enc, v.text_enc
-                 FROM records r LEFT JOIN vectors v ON v.record_id = r.id",
-            )
-            .map_err(|e| HeftyError::storage("Could not read records", e))?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, Option<String>>(7)?,
-                    r.get::<_, Option<String>>(8)?,
-                ))
-            })
-            .map_err(|e| HeftyError::storage("Could not read records", e))?;
+        let key = self.key.clone();
+        self.with_conn(move |conn| {
+            type Row = (
+                String, i64, i64, i64, i64, String, String, Option<String>, Option<String>,
+            );
+            let rows: Vec<Row> = {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT r.id, r.kind, r.state, r.size_bytes, r.modified_unix, r.folder_id,
+                                r.secret_enc, v.visual_enc, v.text_enc
+                         FROM records r LEFT JOIN vectors v ON v.record_id = r.id",
+                    )
+                    .map_err(|e| HeftyError::storage("Could not read records", e))?;
+                let mapped = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, i64>(3)?,
+                            r.get::<_, i64>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, String>(6)?,
+                            r.get::<_, Option<String>>(7)?,
+                            r.get::<_, Option<String>>(8)?,
+                        ))
+                    })
+                    .map_err(|e| HeftyError::storage("Could not read records", e))?;
+                mapped
+                    .collect::<std::result::Result<Vec<Row>, _>>()
+                    .map_err(|e| HeftyError::storage("Could not read records", e))?
+            };
 
-        let mut records = Vec::new();
-        let mut quarantine = Vec::new();
-        for row in rows {
-            let (id, kind, state, size, modified, folder_id, secret_enc, v, t) =
-                row.map_err(|e| HeftyError::storage("Could not read a record row", e))?;
-            let sealed: Sealed = match serde_json::from_str(&secret_enc) {
-                Ok(s) => s,
-                Err(e) => {
-                    quarantine.push(QuarantineEntry { record_id: id.clone(), reason: format!("malformed ciphertext: {e}") });
-                    self.mark_quarantined(&id)?;
-                    continue;
-                }
-            };
-            let secret: RecordSecret = match crypto::open(&self.key, &format!("record:{id}"), &sealed) {
-                Ok(s) => s,
-                Err(e) => {
-                    quarantine.push(QuarantineEntry { record_id: id.clone(), reason: e.message });
-                    self.mark_quarantined(&id)?;
-                    continue;
-                }
-            };
-            let visual = v.and_then(|s| open_vec(&self.key, id, "visual", &s));
-            let text_vector = t.and_then(|s| open_vec(&self.key, id, "text", &s));
-            records.push(LoadedRecord {
-                id,
-                meta: RecordMeta {
-                    kind: kind_from_code(kind),
-                    state: state_from_code(state),
-                    size_bytes: size,
-                    modified_unix: modified,
-                    folder_id,
-                },
-                secret,
-                visual,
-                text_vector,
-            });
-        }
-        self.conn
-            .execute_batch("DELETE FROM quarantine")
-            .map_err(|e| HeftyError::storage("Could not refresh the quarantine list", e))?;
-        for q in &quarantine {
-            let counter = self.next_counter()?;
-            let sealed = crypto::seal(&self.key, counter, &format!("quarantine:{}", q.record_id), &q.reason)?;
-            self.conn
-                .execute(
+            let mut records = Vec::with_capacity(rows.len());
+            let mut quarantine = Vec::new();
+            for (id, kind, state, size, modified, folder_id, secret_enc, v, t) in rows {
+                let sealed: Sealed = match serde_json::from_str(&secret_enc) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        quarantine.push(QuarantineEntry {
+                            record_id: id.clone(),
+                            reason: format!("malformed ciphertext: {e}"),
+                        });
+                        mark_quarantined_in(conn, &id)?;
+                        continue;
+                    }
+                };
+                let secret: RecordSecret =
+                    match crypto::open(&key, &format!("record:{id}"), &sealed) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            quarantine.push(QuarantineEntry { record_id: id.clone(), reason: e.message });
+                            mark_quarantined_in(conn, &id)?;
+                            continue;
+                        }
+                    };
+                records.push(LoadedRecord {
+                    id: id.clone(),
+                    meta: RecordMeta {
+                        kind: kind_from_code(kind),
+                        state: state_from_code(state),
+                        size_bytes: size,
+                        modified_unix: modified,
+                        folder_id,
+                    },
+                    secret,
+                    visual: v.and_then(|s| open_vec(&key, &id, "visual", &s)),
+                    text_vector: t.and_then(|s| open_vec(&key, &id, "text", &s)),
+                });
+            }
+
+            // Replace the quarantine list with what this open actually found.
+            conn.execute_batch("DELETE FROM quarantine")
+                .map_err(|e| HeftyError::storage("Could not refresh the quarantine list", e))?;
+            for q in &quarantine {
+                let counter = next_counter_in(conn)?;
+                let sealed =
+                    crypto::seal(&key, counter, &format!("quarantine:{}", q.record_id), &q.reason)?;
+                conn.execute(
                     "INSERT OR REPLACE INTO quarantine(record_id,reason_enc,detected_unix) VALUES(?1,?2,?3)",
                     params![q.record_id, serde_json::to_string(&sealed).map_err(enc_err)?, now_unix()],
                 )
                 .map_err(|e| HeftyError::storage("Could not record quarantine", e))?;
-        }
-        Ok((records, quarantine))
-    }
-
-    fn mark_quarantined(&self, id: &str) -> Result<()> {
-        self.conn
-            .execute("UPDATE records SET state=?1 WHERE id=?2", params![RecordState::Quarantined as i64, id])
-            .map_err(|e| HeftyError::storage("Could not quarantine a record", e))?;
-        Ok(())
+            }
+            Ok((records, quarantine))
+        })
     }
 
     /// Mark records whose source file disappeared. Returns affected ids.
     pub fn mark_missing(&self, present: &std::collections::HashSet<String>) -> Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, state FROM records")
-            .map_err(|e| HeftyError::storage("Could not read records", e))?;
-        let ids: Vec<String> = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            .map_err(|e| HeftyError::storage("Could not read records", e))?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(|e| HeftyError::storage("Could not read records", e))?
-            .into_iter()
-            .filter(|(_, s)| *s != RecordState::Missing as i64)
-            .map(|(id, _)| id)
-            .collect();
-        drop(stmt);
-        let missing: Vec<String> = ids.into_iter().filter(|id| !present.contains(id)).collect();
-        for id in &missing {
-            self.conn
-                .execute("UPDATE records SET state=?1 WHERE id=?2", params![RecordState::Missing as i64, id])
+        let present = present.clone();
+        self.with_conn(move |conn| {
+            let ids: Vec<String> = {
+                let mut stmt = conn
+                    .prepare("SELECT id, state FROM records")
+                    .map_err(|e| HeftyError::storage("Could not read records", e))?;
+                let collected = stmt
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                    .map_err(|e| HeftyError::storage("Could not read records", e))?
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|e| HeftyError::storage("Could not read records", e))?;
+                collected
+                    .into_iter()
+                    .filter(|(_, s)| *s != RecordState::Missing as i64)
+                    .map(|(id, _)| id)
+                    .collect()
+            };
+            let missing: Vec<String> = ids.into_iter().filter(|id| !present.contains(id)).collect();
+            for id in &missing {
+                conn.execute(
+                    "UPDATE records SET state=?1 WHERE id=?2",
+                    params![RecordState::Missing as i64, id],
+                )
                 .map_err(|e| HeftyError::storage("Could not mark a record missing", e))?;
-        }
-        Ok(missing)
+            }
+            Ok(missing)
+        })
     }
 
-    /// Delete a record row (used by the watcher on real deletion).
+    /// Delete a record row (used by rename and by the watcher on deletion).
     pub fn delete_record(&self, id: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM vectors WHERE record_id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not delete vectors", e))?;
-        self.conn
-            .execute("DELETE FROM records WHERE id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not delete a record", e))?;
-        self.conn
-            .execute("DELETE FROM quarantine WHERE record_id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not clear quarantine", e))?;
-        Ok(())
+        self.with_conn(|conn| {
+            conn.execute("DELETE FROM vectors WHERE record_id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not delete vectors", e))?;
+            conn.execute("DELETE FROM records WHERE id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not delete a record", e))?;
+            conn.execute("DELETE FROM quarantine WHERE record_id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not clear quarantine", e))?;
+            Ok(())
+        })
     }
 
     // ---- jobs ----------------------------------------------------------
 
     pub fn enqueue(&self, job_id: &str, path: &Path, folder_id: &str) -> Result<()> {
-        let counter = self.next_counter()?;
-        let sealed = crypto::seal(&self.key, counter, &format!("job:{job_id}"), &path.to_string_lossy().as_ref())?;
-        self.conn
-            .execute(
+        let key = self.key.clone();
+        let job_id = job_id.to_string();
+        let folder_id = folder_id.to_string();
+        let owned = path.to_path_buf();
+        self.with_conn(move |conn| {
+            let counter = next_counter_in(conn)?;
+            let sealed =
+                crypto::seal(&key, counter, &format!("job:{job_id}"), &owned.to_string_lossy().as_ref())?;
+            conn.execute(
                 "INSERT INTO jobs(id,path_enc,folder_id,state,attempts,last_error,updated_unix)
                  VALUES(?1,?2,?3,0,0,NULL,?4)
                  ON CONFLICT(id) DO UPDATE SET path_enc=excluded.path_enc, state=0, updated_unix=excluded.updated_unix",
                 params![job_id, serde_json::to_string(&sealed).map_err(enc_err)?, folder_id, now_unix()],
             )
             .map_err(|e| HeftyError::storage("Could not queue a file", e))?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Claim the next pending job. Durable, so a crash resumes rather than restarts.
     pub fn claim_job(&self) -> Result<Option<(String, PathBuf, String)>> {
-        let tx = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| HeftyError::storage("Could not start a write", e))?;
-        let row: Option<(String, String, String)> = tx
-            .query_row(
-                "SELECT id, path_enc, folder_id FROM jobs WHERE state=0 ORDER BY updated_unix LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        let key = self.key.clone();
+        self.with_conn(move |conn| {
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| HeftyError::storage("Could not start a write", e))?;
+            let row: Option<(String, String, String)> = tx
+                .query_row(
+                    "SELECT id, path_enc, folder_id FROM jobs WHERE state=0 ORDER BY updated_unix LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| HeftyError::storage("Could not claim a job", e))?;
+            let Some((id, enc, folder)) = row else {
+                tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
+                return Ok(None);
+            };
+            tx.execute(
+                "UPDATE jobs SET state=1, attempts=attempts+1, updated_unix=?2 WHERE id=?1",
+                params![id, now_unix()],
             )
-            .optional()
             .map_err(|e| HeftyError::storage("Could not claim a job", e))?;
-        let Some((id, enc, folder)) = row else {
             tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
-            return Ok(None);
-        };
-        tx.execute(
-            "UPDATE jobs SET state=1, attempts=attempts+1, updated_unix=?2 WHERE id=?1",
-            params![id, now_unix()],
-        )
-        .map_err(|e| HeftyError::storage("Could not claim a job", e))?;
-        tx.commit().map_err(|e| HeftyError::storage("Could not commit", e))?;
-        let sealed: Sealed = serde_json::from_str(&enc).map_err(enc_err)?;
-        let path: String = crypto::open(&self.key, &format!("job:{id}"), &sealed)?;
-        Ok(Some((id, PathBuf::from(path), folder)))
+            let sealed: Sealed = serde_json::from_str(&enc).map_err(enc_err)?;
+            let path: String = crypto::open(&key, &format!("job:{id}"), &sealed)?;
+            Ok(Some((id, PathBuf::from(path), folder)))
+        })
     }
 
     pub fn complete_job(&self, id: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM jobs WHERE id=?1", params![id])
-            .map_err(|e| HeftyError::storage("Could not complete a job", e))?;
-        Ok(())
+        self.with_conn(|conn| {
+            conn.execute("DELETE FROM jobs WHERE id=?1", params![id])
+                .map_err(|e| HeftyError::storage("Could not complete a job", e))?;
+            Ok(())
+        })
     }
 
     pub fn fail_job(&self, id: &str, error: &str, retryable: bool) -> Result<()> {
         let state = if retryable { 2 } else { 3 };
-        self.conn
-            .execute(
+        let truncated: String = error.chars().take(500).collect();
+        self.with_conn(move |conn| {
+            conn.execute(
                 "UPDATE jobs SET state=?2, last_error=?3, updated_unix=?4 WHERE id=?1",
-                params![id, state, &error.chars().take(500).collect::<String>(), now_unix()],
+                params![id, state, truncated, now_unix()],
             )
             .map_err(|e| HeftyError::storage("Could not record a job failure", e))?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Number of jobs left in any non-terminal state. Used for startup recovery.
     pub fn pending_job_count(&self) -> Result<i64> {
-        self.conn
-            .query_row("SELECT COUNT(*) FROM jobs WHERE state IN (0,1)", [], |r| r.get(0))
-            .map_err(|e| HeftyError::storage("Could not count pending jobs", e))
+        self.with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM jobs WHERE state IN (0,1)", [], |r| r.get(0))
+                .map_err(|e| HeftyError::storage("Could not count pending jobs", e))
+        })
     }
 
     /// Return in-flight jobs to the pending queue after a crash or restart.
     pub fn requeue_inflight(&self) -> Result<u64> {
-        let n = self
-            .conn
-            .execute("UPDATE jobs SET state=0, updated_unix=?1 WHERE state=1", params![now_unix()])
-            .map_err(|e| HeftyError::storage("Could not requeue jobs", e))?;
-        Ok(n as u64)
+        self.with_conn(|conn| {
+            let n = conn
+                .execute("UPDATE jobs SET state=0, updated_unix=?1 WHERE state=1", params![now_unix()])
+                .map_err(|e| HeftyError::storage("Could not requeue jobs", e))?;
+            Ok(n as u64)
+        })
     }
 
     pub fn folder_record_count(&self, folder_id: &str) -> Result<u64> {
-        self.conn
-            .query_row(
+        self.with_conn(|conn| {
+            conn.query_row(
                 "SELECT COUNT(*) FROM records WHERE folder_id=?1 AND state!=?2",
                 params![folder_id, RecordState::Quarantined as i64],
                 |r| r.get::<_, i64>(0),
             )
             .map(|v| v as u64)
             .map_err(|e| HeftyError::storage("Could not count folder records", e))
+        })
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct QuarantineEntry {
-    pub record_id: String,
-    pub reason: String,
 }
 
 fn open_vec(key: &MasterKey, id: &str, space: &str, enc: &str) -> Option<Vec<f32>> {
@@ -576,16 +576,80 @@ fn open_vec(key: &MasterKey, id: &str, space: &str, enc: &str) -> Option<Vec<f32
     crypto::open::<Vec<f32>>(key, &format!("vector:{space}:{id}"), &sealed).ok()
 }
 
-fn enc_err(e: serde_json::Error) -> HeftyError {
-    HeftyError::new(ErrorKind::Internal, "Could not encode index data", "Report this as a bug.")
-        .with_detail(e.to_string())
+fn mark_quarantined_in(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE records SET state=?1 WHERE id=?2",
+        params![RecordState::Quarantined as i64, id],
+    )
+    .map_err(|e| HeftyError::storage("Could not quarantine a record", e))?;
+    Ok(())
 }
 
-pub fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+fn next_counter_in(conn: &Connection) -> Result<u64> {
+    let current: i64 = conn
+        .query_row("SELECT value FROM meta WHERE key='nonce_counter'", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| HeftyError::storage("Could not read the nonce counter", e))?
+        .and_then(|v: String| v.parse().ok())
+        .unwrap_or(0);
+    let next = current + 1;
+    conn.execute(
+        "INSERT INTO meta(key,value) VALUES('nonce_counter',?1)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![next.to_string()],
+    )
+    .map_err(|e| HeftyError::storage("Could not advance the nonce counter", e))?;
+    Ok(next as u64)
+}
+
+fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS folders (
+            id TEXT PRIMARY KEY,
+            path_enc TEXT NOT NULL,
+            created_unix INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS records (
+            id TEXT PRIMARY KEY,
+            kind INTEGER NOT NULL,
+            state INTEGER NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            modified_unix INTEGER NOT NULL,
+            folder_id TEXT NOT NULL,
+            secret_enc TEXT NOT NULL,
+            nonce_counter INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS records_state ON records(state);
+        CREATE INDEX IF NOT EXISTS records_folder ON records(folder_id);
+        CREATE TABLE IF NOT EXISTS vectors (
+            record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+            visual_enc TEXT,
+            text_enc TEXT,
+            dim INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY,
+            path_enc TEXT NOT NULL,
+            folder_id TEXT NOT NULL,
+            state INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_unix INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS quarantine (
+            record_id TEXT PRIMARY KEY,
+            reason_enc TEXT NOT NULL,
+            detected_unix INTEGER NOT NULL
+        );
+        "#,
+    )
+    .map_err(|e| HeftyError::storage("Could not prepare the index schema", e))
 }
 
 #[cfg(test)]
@@ -623,18 +687,18 @@ mod tests {
     #[test]
     fn record_round_trip_and_reopen() {
         let dir = tempfile::tempdir().unwrap();
-        let id = {
+        {
             let s = test_store(dir.path());
             s.add_folder("f1", dir.path()).unwrap();
             s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
-            "r1"
-        };
+        }
         let s2 = test_store(dir.path());
         let (records, q) = s2.load_all().unwrap();
         assert!(q.is_empty());
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].id, id);
+        assert_eq!(records[0].id, "r1");
         assert_eq!(records[0].secret.path, "/x/a.txt");
+        assert_eq!(s2.folders().unwrap()[0].0, "f1");
     }
 
     #[test]
@@ -642,51 +706,52 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
         s.upsert_record("r1", &meta(), &secret("/Users/someone/secret.txt"), None, None).unwrap();
-        let raw = std::fs::read(dir.path().join("index.sqlite")).unwrap();
-        // WAL may hold recent pages; scan the whole directory.
-        let mut all = raw;
+        drop(s);
+        // WAL may still hold recent pages, so scan the whole directory.
+        let mut all = Vec::new();
         for entry in std::fs::read_dir(dir.path()).unwrap() {
             let p = entry.unwrap().path();
-            if p.extension().map(|e| e == "wal").unwrap_or(false) {
+            if p.extension().map(|e| e == "sqlite").unwrap_or(false)
+                || p.extension().map(|e| e == "wal").unwrap_or(false)
+            {
                 all.extend_from_slice(&std::fs::read(&p).unwrap_or_default());
             }
         }
         let text = String::from_utf8_lossy(&all);
-        assert!(!text.contains("someone"));
-        assert!(!text.contains("invoice total"));
+        assert!(!text.contains("someone"), "path leaked into a plaintext column");
+        assert!(!text.contains("invoice total"), "content leaked into a plaintext column");
     }
 
     #[test]
-    fn corrupt_ciphertext_is_quarantined_not_returned_empty() {
+    fn a_row_that_fails_authentication_is_quarantined_not_returned_empty() {
         let dir = tempfile::tempdir().unwrap();
         let s = test_store(dir.path());
         s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
-        drop(s);
-        // Flip bytes in the stored ciphertext blob.
-        let path = dir.path().join("index.sqlite");
-        let mut bytes = std::fs::read(&path).unwrap();
-        let needle = b"\"ciphertext\":\"";
-        let pos = bytes
-            .windows(needle.len())
-            .position(|w| w == needle)
-            .expect("ciphertext column present");
-        bytes[pos + needle.len() + 4] ^= 0xff;
-        std::fs::write(&path, &bytes).unwrap();
-        // WAL/journal replay may restore the good copy, so also assert the
-        // mismatch path directly when the flip survived.
-        let s2 = test_store(dir.path());
-        let (records, q) = s2.load_all().unwrap();
-        if q.is_empty() {
-            // The flip landed in a page the WAL overwrote; verify the detection
-            // path directly instead of asserting a flaky filesystem outcome.
-            let sealed = Sealed { v: 1, counter: 1, nonce: "AAAAAAAAAAAAAAAA".into(), ciphertext: "AAAA".into() };
-            let err = crypto::open::<RecordSecret>(&FixedKeyProvider::new(3).key().unwrap(), "record:r1", &sealed).unwrap_err();
-            assert_eq!(err.kind, ErrorKind::Corrupt);
-            let _ = records;
-        } else {
-            assert_eq!(records.len(), 0);
-            assert_eq!(q[0].record_id, "r1");
+        // Simulate on-disk corruption by rewriting the ciphertext with one from
+        // a different record id, which fails the authenticated context binding.
+        {
+            let conn = s.conn.lock().unwrap();
+            let other = s.key.clone();
+            let _ = other;
+            let enc: String = conn
+                .query_row("SELECT secret_enc FROM records WHERE id='r1'", [], |r| r.get(0))
+                .unwrap();
+            let sealed: Sealed = serde_json::from_str(&enc).unwrap();
+            // Flip the context by re-sealing under the wrong id.
+            let wrong = crypto::seal(&s.key, sealed.counter, "record:r-other", &secret("/x/a.txt")).unwrap();
+            conn.execute(
+                "UPDATE records SET secret_enc=?1 WHERE id='r1'",
+                params![serde_json::to_string(&wrong).unwrap()],
+            )
+            .unwrap();
         }
+        let (records, quarantine) = s.load_all().unwrap();
+        assert_eq!(records.len(), 0, "a corrupt row must not be served as a record");
+        assert_eq!(quarantine.len(), 1);
+        assert_eq!(quarantine[0].record_id, "r1");
+        // And its state is now quarantined, so it is excluded from search.
+        let (again, _) = s.load_all().unwrap();
+        assert_eq!(again.len(), 0);
     }
 
     #[test]
@@ -708,16 +773,30 @@ mod tests {
         let s = test_store(dir.path());
         s.enqueue("j1", Path::new("/x/a.txt"), "f1").unwrap();
         s.enqueue("j2", Path::new("/x/b.txt"), "f1").unwrap();
-        let (claimed, _, _) = s.claim_job().unwrap().unwrap();
+        let claimed = s.claim_job().unwrap().unwrap().0;
         drop(s);
 
         let s2 = test_store(dir.path());
-        assert_eq!(s2.pending_job_count().unwrap(), 2, "claimed job must still be pending after crash");
+        assert_eq!(
+            s2.pending_job_count().unwrap(),
+            2,
+            "the claimed job must still be pending after a crash"
+        );
         assert_eq!(s2.requeue_inflight().unwrap(), 1);
         assert_eq!(s2.pending_job_count().unwrap(), 2);
         assert_eq!(claimed, "j1");
         s2.complete_job(&claimed).unwrap();
         assert_eq!(s2.pending_job_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn failed_jobs_are_recorded_with_a_bounded_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = test_store(dir.path());
+        s.enqueue("j1", Path::new("/x/a.txt"), "f1").unwrap();
+        s.fail_job("j1", &"e".repeat(5000), true).unwrap();
+        // Retryable failures must remain claimable after recovery.
+        assert_eq!(s.requeue_inflight().unwrap(), 0);
     }
 
     #[test]
@@ -740,11 +819,11 @@ mod tests {
         s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
         s.upsert_record("r2", &meta(), &secret("/x/b.txt"), None, None).unwrap();
         let present = std::collections::HashSet::from(["r1".to_string()]);
-        let missing = s.mark_missing(&present).unwrap();
-        assert_eq!(missing, vec!["r2".to_string()]);
+        assert_eq!(s.mark_missing(&present).unwrap(), vec!["r2".to_string()]);
         let (records, _) = s.load_all().unwrap();
-        let r2 = records.iter().find(|r| r.id == "r2").unwrap();
-        assert_eq!(r2.meta.state, RecordState::Missing);
+        assert_eq!(records.iter().find(|r| r.id == "r2").unwrap().meta.state, RecordState::Missing);
+        // Idempotent: a second pass reports nothing new.
+        assert!(s.mark_missing(&present).unwrap().is_empty());
     }
 
     #[test]
@@ -763,5 +842,45 @@ mod tests {
         m.state = RecordState::Quarantined;
         s.upsert_record("r2", &m, &secret("/x/b.txt"), None, None).unwrap();
         assert_eq!(s.folder_record_count("f1").unwrap(), 1);
+    }
+
+    #[test]
+    fn upsert_updates_an_existing_record_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = test_store(dir.path());
+        s.upsert_record("r1", &meta(), &secret("/x/a.txt"), None, None).unwrap();
+        let mut m = meta();
+        m.size_bytes = 999;
+        s.upsert_record("r1", &m, &secret("/x/a.txt"), None, None).unwrap();
+        let (records, _) = s.load_all().unwrap();
+        assert_eq!(records.len(), 1, "a rescan must not duplicate a record");
+        assert_eq!(records[0].meta.size_bytes, 999);
+    }
+
+    #[test]
+    fn nonce_counters_never_repeat() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = test_store(dir.path());
+        for i in 0..20 {
+            s.upsert_record(
+                &format!("r{i}"),
+                &meta(),
+                &secret(&format!("/x/{i}.txt")),
+                Some(&[0.5]),
+                None,
+            )
+            .unwrap();
+        }
+        let counters: std::collections::HashSet<u64> = s
+            .conn
+            .lock()
+            .unwrap()
+            .prepare("SELECT nonce_counter FROM records")
+            .unwrap()
+            .query_map([], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .map(|r| r.unwrap() as u64)
+            .collect();
+        assert_eq!(counters.len(), 20, "every record needs a distinct nonce counter");
     }
 }

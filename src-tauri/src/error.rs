@@ -57,6 +57,45 @@ impl ErrorKind {
     }
 }
 
+/// Human-readable form of an `io::ErrorKind`.
+///
+/// `io::Error` has no such method of its own, and its `Display` often leaks an
+/// OS string. This gives a stable phrase the remediation table can key on.
+pub trait ErrorKindMessage {
+    fn kind_message(&self) -> String;
+}
+
+impl ErrorKindMessage for std::io::Error {
+    fn kind_message(&self) -> String {
+        use std::io::ErrorKind as K;
+        let s = match self.kind() {
+            K::NotFound => "no such file or directory",
+            K::PermissionDenied => "permission denied",
+            K::AlreadyExists => "already exists",
+            K::InvalidInput => "invalid input",
+            K::InvalidData => "invalid data",
+            K::WriteZero => "write zero",
+            K::UnexpectedEof => "unexpected end of file",
+            K::Interrupted => "interrupted",
+            K::Unsupported => "unsupported",
+            K::OutOfMemory => "out of memory",
+            K::TimedOut => "timed out",
+            K::WouldBlock => "resource busy",
+            K::BrokenPipe => "broken pipe",
+            K::NotADirectory => "not a directory",
+            K::IsADirectory => "is a directory",
+            K::DirectoryNotEmpty => "directory not empty",
+            K::StorageFull => "not enough space",
+            K::QuotaExceeded => "disk quota exceeded",
+            K::FileTooLarge => "file too large",
+            K::ResourceBusy => "resource busy",
+            K::CrossesDevices => "path crosses filesystems",
+            _ => "unknown error",
+        };
+        s.to_string()
+    }
+}
+
 /// Backend error carrying an actionable message.
 #[derive(Debug, Error)]
 #[error("{message}")]
@@ -137,7 +176,7 @@ fn action_for_io(kind: &str) -> String {
 }
 
 impl Serialize for HeftyError {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let path = self.path.as_ref().map(|p| p.to_string_lossy().into_owned());
         let mut st = s.serialize_struct("HeftyError", 5)?;
@@ -156,12 +195,9 @@ impl Serialize for HeftyError {
     }
 }
 
-impl From<HeftyError> for tauri::ipc::InvokeError {
-    fn from(e: HeftyError) -> Self {
-        // Tauri surfaces `Error` as a string, so encode the structured payload.
-        tauri::ipc::InvokeError::from(serde_json::to_string(&e).unwrap_or_else(|_| e.message.clone()))
-    }
-}
+// Tauri already provides `impl<T: Serialize> From<T> for InvokeError`, so the
+// structured payload above is what actually reaches the renderer. No extra
+// conversion impl is needed (and adding one would conflict with tauri's).
 
 pub type Result<T> = std::result::Result<T, HeftyError>;
 

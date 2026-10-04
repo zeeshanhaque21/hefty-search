@@ -5,7 +5,7 @@
 //! bounded in both decode size and output bytes.
 
 use super::{Extracted, MAX_IMAGE_BYTES};
-use crate::error::{ErrorKind, HeftyError, Result};
+use crate::error::{ErrorKind, ErrorKindMessage, HeftyError, Result};
 use std::path::Path;
 
 /// Longest edge of a generated thumbnail.

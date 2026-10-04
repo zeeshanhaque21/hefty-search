@@ -23,8 +23,8 @@ impl MediaKind {
     }
 }
 
-/// How a result was matched, most specific first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How a result was matched. Ordered by how specific the evidence is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MatchType {
     /// Whole record or path equality.

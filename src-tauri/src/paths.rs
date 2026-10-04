@@ -10,6 +10,11 @@ use std::path::{Component, Path, PathBuf};
 /// Maximum path length accepted from user input.
 const MAX_PATH_LEN: usize = 4096;
 
+/// Resolve `candidate` and confirm it stays inside `root`.
+pub fn resolve_in(candidate: &Path, root: &Path) -> Result<PathBuf> {
+    resolve_within(candidate, std::slice::from_ref(&root.to_path_buf()))
+}
+
 /// Resolve `candidate` and confirm it stays inside one of `roots`.
 ///
 /// Both sides are canonicalized, so symlinks pointing outside a selected root
@@ -130,11 +135,12 @@ pub fn has_traversal(path: &Path) -> bool {
 pub fn is_cloud_placeholder(path: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
-        use std::os::unix::fs::MetadataExt;
+        // `st_flags` and UF_DATALESS come from the Darwin MetadataExt.
+        use std::os::darwin::fs::MetadataExt;
         // UF_DATALESS == 0x0000_0040
         const UF_DATALESS: u32 = 0x40;
         match std::fs::symlink_metadata(path) {
-            Ok(m) => (m.flags() & UF_DATALESS) != 0,
+            Ok(m) => (m.st_flags() & UF_DATALESS) != 0,
             Err(_) => false,
         }
     }

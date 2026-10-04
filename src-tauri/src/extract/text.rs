@@ -6,23 +6,22 @@ use std::path::Path;
 
 /// Plain text, with HTML tags stripped for html/htm.
 pub fn extract_plain(path: &Path) -> Result<Extracted> {
-    let raw = read_text_bounded(path, MAX_TEXT_BYTES as u64)?;
+    let raw = read_text_bounded(path, MAX_TEXT_BYTES)?;
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     let text = if ext == "html" || ext == "htm" {
-        strip_html(&String::from_utf8_lossy(&raw))
+        strip_html(&raw)
     } else {
-        String::from_utf8_lossy(&raw).into_owned()
+        raw
     };
     Ok(Extracted { text, ..Default::default() })
 }
 
 /// Minimal RTF to text. Strips control words, keeps the printable runs.
 pub fn extract_rtf(path: &Path) -> Result<Extracted> {
-    let raw = read_text_bounded(path, MAX_TEXT_BYTES as u64)?;
-    let src = String::from_utf8_lossy(&raw);
+    let src = read_text_bounded(path, MAX_TEXT_BYTES)?;
     Ok(Extracted { text: rtf_to_text(&src), ..Default::default() })
 }
 

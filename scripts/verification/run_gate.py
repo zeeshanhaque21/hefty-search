@@ -11,6 +11,21 @@ import subprocess
 import time
 
 
+def gate_environment(root: Path) -> dict[str, str]:
+    scratch = root / ".local" / "integration"
+    temporary = scratch / "tmp"
+    temporary.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = str(scratch / "target")
+    env["CARGO_BUILD_JOBS"] = "2"
+    env["HEFTY_INDEX_DIR"] = str(scratch / "native-test-index")
+    env["HEFTY_MODEL_ROOT"] = str(scratch / "models")
+    env["PLAYWRIGHT_BROWSERS_PATH"] = str(root / ".local" / "playwright")
+    for name in ["TMPDIR", "TMP", "TEMP"]:
+        env[name] = str(temporary)
+    return env
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--phase", choices=["frontend", "inference", "backend", "native", "all"], default="all")
@@ -37,10 +52,7 @@ def main() -> None:
         "native": [["pnpm", "tauri", "build", "--bundles", "app"]],
     }
     selected = list(phases) if args.phase == "all" else [args.phase]
-    env = dict(os.environ)
-    env["CARGO_TARGET_DIR"] = str(root / ".local" / "integration" / "target")
-    env["HEFTY_DATA_DIR"] = str(root / ".local" / "native-test-data")
-    env["PLAYWRIGHT_BROWSERS_PATH"] = str(root / ".local" / "playwright")
+    env = gate_environment(root)
     outcomes = []
     for phase in selected:
         for command in phases[phase]:

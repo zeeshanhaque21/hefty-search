@@ -89,16 +89,14 @@ pub fn extract(path: &Path, kind: MediaKind) -> Result<Extracted> {
     }
 }
 
-/// Bounded read of a text file, rejecting invalid UTF-8 rather than guessing.
+/// Bounded read of a text file.
+///
+/// Invalid UTF-8 is replaced rather than rejected: a document with one bad byte
+/// should still be searchable, and the replacement is visible in the snippet
+/// rather than silently dropping the rest of the file.
 pub fn read_text_bounded(path: &Path, max: usize) -> Result<String> {
     let bytes = read_bounded(path, max as u64)?;
-    match String::from_utf8(bytes) {
-        Ok(s) => Ok(s),
-        Err(e) => match String::from_utf8(e.into_bytes()) {
-            Ok(s) => Ok(s),
-            Err(_) => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),
-        },
-    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Read at most `max` bytes, reporting truncation through `eof` only when the

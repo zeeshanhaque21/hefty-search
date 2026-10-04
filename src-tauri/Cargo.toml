@@ -15,8 +15,19 @@ crate-type = ["lib", "cdylib", "staticlib"]
 name = "hefty-search"
 path = "src/main.rs"
 
-tauri = { version = "2", features = [] }
-tauri-build = { version = "2", features = [] }
+[dependencies]
+# Inference lane crate. Signatures per docs/CONTRACTS.md; the backend adapts to
+# them and never edits the crate.
+hefty-inference = { path = "../crates/inference" }
+
+# macos-private-api backs tauri.conf.json "macOSPrivateApi": true, which the
+# floating translucent search window needs.
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+# global-hotkey supplies the typed Code/Modifiers constructors used to build the
+# Option+Space shortcut; the plugin re-exports it only on some platforms.
+global-hotkey = "0.8"
+dirs-next = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -44,20 +55,11 @@ keyring = { version = "3", features = ["linux-native"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
-
-[features]
-# PENDING INTEGRATION: crates/inference has not been published by the inference
-# lane yet. The dependency and this feature are restored verbatim as soon as it
-# lands; see docs/CONTRACTS.md "Inference Rust API". Do not treat the absence of
-# this feature as approval to ship lexical-only search.
-#   hefty-inference = { path = "../crates/inference" }   -> [dependencies]
-#   default = ["semantic"]
-#   semantic = ["dep:hefty-inference"]
-# The backend calls the inference crate only through src/inference_bridge.rs,
-# which fails closed with semanticReady=false and an explicit warning.
 
 [profile.release]
 codegen-units = 1

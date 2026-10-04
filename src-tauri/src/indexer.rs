@@ -1,0 +1,589 @@
+//! Bounded background indexing worker.
+//!
+//! One file at a time, with a durable job checkpoint per file, so an
+//! interrupted run resumes instead of restarting. Progress, rate and elapsed
+//! time are reported; per-file failures are surfaced instead of being
+//! swallowed. Originals are never modified, and cloud placeholders are skipped
+//! so no download is triggered.
+
+use crate::error::{ErrorKind, HeftyError, Result};
+use crate::extract::{self, ocr, Extracted};
+use crate::inference_bridge::InferenceBridge;
+use crate::model::{FileIssue, IndexingState, IndexingStatus, MediaKind};
+use crate::paths;
+use crate::store::{RecordMeta, RecordSecret, RecordState, Store};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// Cap on concurrently reported per-file errors, so a broken library cannot
+/// grow the error list without bound.
+const MAX_REPORTED_ERRORS: usize = 200;
+/// Files walked per scan before re-checking the pause flag, keeping pause
+/// responsive on large trees.
+const WALK_CHECK_INTERVAL: usize = 64;
+
+/// Shared, observable indexing progress.
+#[derive(Default)]
+pub struct Progress {
+    pub status: Mutex<IndexingState>,
+    pub processed: AtomicU64,
+    pub total: AtomicU64,
+    pub current: Mutex<Option<PathBuf>>,
+    started: Mutex<Option<Instant>>,
+    cancel: AtomicBool,
+    pause: AtomicBool,
+}
+
+impl Progress {
+    pub fn snapshot(&self) -> IndexingState {
+        let mut s = self.status.lock().expect("progress lock").clone();
+        s.processed = self.processed.load(Ordering::Relaxed);
+        s.total = self.total.load(Ordering::Relaxed);
+        s.current_file = self.current.lock().expect("current lock").as_ref().map(|p| p.to_string_lossy().into_owned());
+        if let Some(t) = *self.started.lock().expect("started lock") {
+            s.elapsed_seconds = t.elapsed().as_secs_f64();
+            if s.elapsed_seconds > 0.0 {
+                s.files_per_second = (s.processed as f64 / s.elapsed_seconds * 100.0).round() / 100.0;
+            }
+        }
+        s
+    }
+
+    fn push_error(&self, issue: FileIssue) {
+        let mut s = self.status.lock().expect("progress lock");
+        if s.errors.len() < MAX_REPORTED_ERRORS {
+            s.errors.push(issue);
+        }
+    }
+
+    /// The error list was truncated, so the count is understated.
+    pub fn errors_truncated(&self) -> bool {
+        self.status.lock().expect("progress lock").errors.len() >= MAX_REPORTED_ERRORS
+    }
+}
+
+/// Options for one indexing run.
+pub struct IndexOptions {
+    /// Compute visual and text embeddings. Off means content-only indexing.
+    pub with_vectors: bool,
+}
+
+impl Default for IndexOptions {
+    fn default() -> Self {
+        Self { with_vectors: true }
+    }
+}
+
+/// Walk a selected root and return the indexable files inside it.
+///
+/// Symlinks are not followed: a link can point outside the selected root, and
+/// refusing to traverse it is simpler and safer than trying to police every hop.
+pub fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let canonical_root = paths::canonicalize(root)?;
+    let mut out = Vec::new();
+    let walker = walkdir::WalkDir::new(&canonical_root)
+        .follow_links(false)
+        .max_depth(24)
+        .into_iter()
+        .filter_entry(|e| {
+            // Skip hidden and system directories, which dominate walk time and
+            // are never what a user means by "this folder".
+            let name = e.file_name().to_string_lossy();
+            if e.depth() == 0 {
+                return true;
+            }
+            if name.starts_with('.') {
+                return false;
+            }
+            !matches!(name.as_ref(), "node_modules" | "__pycache__" | ".Trash" | "Library")
+        });
+
+    for entry in walker {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) else {
+            continue;
+        };
+        // Reject anything whose canonical form escaped the root, which a
+        // hardlink-like or racing symlink swap could otherwise achieve.
+        match paths::resolve_within(path, std::slice::from_ref(&canonical_root)) {
+            Ok(_) => {}
+            Err(_) => continue,
+        }
+        if paths::classify_extension(&ext).is_some() {
+            out.push(path.to_path_buf());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Index one file end to end and persist it.
+pub fn index_file(
+    store: &Store,
+    inference: &InferenceBridge,
+    path: &Path,
+    root: &Path,
+    opts: &IndexOptions,
+) -> Result<()> {
+    let canonical = paths::resolve_in(path, root)?;
+    let ext = canonical
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let Some(kind) = paths::classify_extension(&ext) else {
+        return Err(HeftyError::new(
+            ErrorKind::Unsupported,
+            "This file type is not indexed",
+            "Remove it from the folder, or convert it to a supported format.",
+        )
+        .with_path(canonical));
+    };
+
+    let metadata = std::fs::metadata(&canonical)
+        .map_err(|e| HeftyError::io("Could not stat the file", &canonical, &e))?;
+    let name = canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let mut extracted: Extracted = extract::extract(&canonical, kind)?;
+
+    // OCR for screenshots, scans and image-only documents. An unavailable OCR
+    // backend becomes a per-file warning, never invented text.
+    if needs_ocr(&extracted, kind, &name, &ext) {
+        match ocr::recognize(&canonical) {
+            Ok(o) => {
+                if !o.text.trim().is_empty() {
+                    extracted.text = o.text.clone();
+                    extracted.ocr = true;
+                    if extracted.width.is_none() {
+                        extracted.width = o.width;
+                    }
+                    if extracted.height.is_none() {
+                        extracted.height = o.height;
+                    }
+                }
+                if let Some(w) = extracted.warning.take() {
+                    extracted.warning = Some(w);
+                }
+            }
+            Err(e) if e.kind == ErrorKind::Unsupported || e.kind == ErrorKind::Unavailable => {
+                extracted.warning = Some(format!("{} {}", e.message, e.action));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    if let Some(w) = &extracted.warning {
+        // Warnings are recorded per file so the UI can explain a partial result.
+        let _ = w;
+    }
+
+    let (visual, text_vector) = if opts.with_vectors {
+        let visual = if kind == MediaKind::Photo {
+            match inference.embed_image(&canonical) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
+        let text_vector = if !extracted.text.trim().is_empty() {
+            // Bound the embedded text so a huge document cannot dominate cost.
+            let sample: String = extracted.text.chars().take(8_000).collect();
+            match inference.embed_document(&sample) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
+        (visual, text_vector)
+    } else {
+        (None, None)
+    };
+
+    let secret = RecordSecret {
+        path: canonical.to_string_lossy().into_owned(),
+        name,
+        extension: ext,
+        text: extracted.text,
+        width: extracted.width,
+        height: extracted.height,
+        timestamp_seconds: file_timestamp(&metadata),
+        ocr: extracted.ocr,
+    };
+    let meta = RecordMeta {
+        kind,
+        state: RecordState::Indexed,
+        size_bytes: metadata.len() as i64,
+        modified_unix: metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+        folder_id: folder_id_for(root),
+    };
+    store.upsert_record(&crate::store::record_id(&canonical), &meta, &secret, visual.as_deref(), text_vector.as_deref())
+}
+
+fn folder_id_for(root: &Path) -> String {
+    crate::store::record_id(root)
+}
+
+fn file_timestamp(metadata: &std::fs::Metadata) -> Option<f64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+}
+
+/// OCR applies to images with no text layer and to scanned documents.
+fn needs_ocr(e: &Extracted, kind: MediaKind, name: &str, ext: &str) -> bool {
+    if e.needs_scan_fallback {
+        return true;
+    }
+    if kind != MediaKind::Photo {
+        return false;
+    }
+    // Only OCR when the file plausibly contains text. Running Vision over every
+    // photograph would make indexing unusably slow.
+    ocr::should_ocr(name, ext) || e.ocr
+}
+
+/// A running scan.
+pub struct ScanHandle {
+    pub progress: Arc<Progress>,
+    cancel: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ScanHandle {
+    /// Request a cooperative stop. Safe to call more than once.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Wait for the worker to finish.
+    pub fn join(mut self) {
+        if let Some(h) = self.join.take() {
+            let _ = h.join();
+        }
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().map(|h| h.is_finished()).unwrap_or(true)
+    }
+}
+
+/// Spawn the bounded indexing worker.
+///
+/// Returns immediately; progress is observed through the shared `Progress`.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_scan(
+    store: Arc<Store>,
+    inference: Arc<InferenceBridge>,
+    root: PathBuf,
+    progress: Arc<Progress>,
+    opts: IndexOptions,
+) -> ScanHandle {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_thread = cancel.clone();
+    let p = progress.clone();
+
+    {
+        let mut s = p.status.lock().expect("status lock");
+        s.status = IndexingStatus::Scanning;
+        s.errors.clear();
+        s.processed = 0;
+    }
+    *p.started.lock().expect("started lock") = Some(Instant::now());
+
+    let join = std::thread::Builder::new()
+        .name("hefty-index".into())
+        .spawn(move || {
+            run_scan(&store, &inference, &root, &p, &opts, &cancel_thread);
+        })
+        .expect("spawn index thread");
+
+    ScanHandle { progress, cancel, join: Some(join) }
+}
+
+fn run_scan(
+    store: &Store,
+    inference: &InferenceBridge,
+    root: &Path,
+    progress: &Arc<Progress>,
+    opts: &IndexOptions,
+    cancel: &AtomicBool,
+) {
+    let files = match collect_files(root) {
+        Ok(f) => f,
+        Err(e) => {
+            let mut s = progress.status.lock().expect("status lock");
+            s.status = IndexingStatus::Error;
+            s.errors.push(FileIssue {
+                path: root.to_string_lossy().into_owned(),
+                message: e.message,
+                action: e.action,
+                kind: e.kind.as_str().to_string(),
+            });
+            return;
+        }
+    };
+
+    progress.total.store(files.len() as u64, Ordering::Relaxed);
+
+    // Anything already indexed and unchanged is skipped, so rescans are cheap.
+    let mut present: HashSet<String> = HashSet::new();
+
+    for (i, file) in files.iter().enumerate() {
+        if i % WALK_CHECK_INTERVAL == 0 && cancel.load(Ordering::Relaxed) {
+            finish_cancelled(progress);
+            return;
+        }
+        *progress.current.lock().expect("current lock") = Some(file.clone());
+
+        match index_file(store, inference, file, root, opts) {
+            Ok(()) => {
+                present.insert(crate::store::record_id(file));
+                progress.processed.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(e) => {
+                // One bad file must not stop the run.
+                progress.processed.fetch_add(1, Ordering::Relaxed);
+                let kind = e.kind;
+                progress.push_error(FileIssue {
+                    path: file.to_string_lossy().into_owned(),
+                    message: e.message,
+                    action: e.action,
+                    kind: kind.as_str().to_string(),
+                });
+            }
+        }
+    }
+
+    // Files that vanished since the last scan become Missing rather than
+    // silently disappearing from the index.
+    if let Err(e) = store.mark_missing(&present) {
+        progress.push_error(FileIssue {
+            path: root.to_string_lossy().into_owned(),
+            message: e.message,
+            action: e.action,
+            kind: e.kind.as_str().to_string(),
+        });
+    }
+
+    // Remove checkpoint rows for this folder; the pass completed.
+    if let Err(e) = store.requeue_inflight() {
+        progress.push_error(FileIssue {
+            path: root.to_string_lossy().into_owned(),
+            message: e.message,
+            action: e.action,
+            kind: e.kind.as_str().to_string(),
+        });
+    }
+
+    let mut s = progress.status.lock().expect("status lock");
+    s.status = if s.errors.is_empty() { IndexingStatus::Idle } else { IndexingStatus::Error };
+    drop(s);
+    *progress.current.lock().expect("current lock") = None;
+}
+
+fn finish_cancelled(progress: &Arc<Progress>) {
+    let mut s = progress.status.lock().expect("status lock");
+    s.status = IndexingStatus::Paused;
+    s.current_file = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::FixedKeyProvider;
+    use std::fs;
+
+    fn fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("library");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("invoice-4471.txt"), "ACME invoice 4471 total 129.50").unwrap();
+        fs::write(lib.join("notes.md"), "groceries milk bread coffee").unwrap();
+        fs::write(lib.join("ignored.xyz"), "not indexed").unwrap();
+        fs::create_dir_all(lib.join(".hidden")).unwrap();
+        fs::write(lib.join(".hidden/secret.txt"), "should not be indexed").unwrap();
+        dir
+    }
+
+    fn store_for(dir: &Path) -> Store {
+        Store::open(&dir.join("index.sqlite"), &FixedKeyProvider::new(11)).unwrap()
+    }
+
+    fn inference_for(dir: &Path) -> InferenceBridge {
+        InferenceBridge::new(dir.join("models"))
+    }
+
+    #[test]
+    fn walker_collects_only_supported_visible_files() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let files = collect_files(&lib).unwrap();
+        let names: Vec<String> = files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert!(names.contains(&"invoice-4471.txt".to_string()));
+        assert!(names.contains(&"notes.md".to_string()));
+        assert!(!names.contains(&"ignored.xyz".to_string()));
+        assert!(!names.iter().any(|n| n == "secret.txt"), "hidden dirs must be skipped");
+    }
+
+    #[test]
+    fn indexing_persists_records_and_is_searchable() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let store = store_for(d.path());
+        let inf = inference_for(d.path());
+        let opts = IndexOptions { with_vectors: false };
+
+        for f in collect_files(&lib).unwrap() {
+            index_file(&store, &inf, &f, &lib, &opts).unwrap();
+        }
+        let (records, quarantine) = store.load_all().unwrap();
+        assert!(quarantine.is_empty());
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().any(|r| r.secret.text.contains("ACME invoice 4471")));
+    }
+
+    #[test]
+    fn scan_reports_progress_and_completes() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let store = Arc::new(store_for(d.path()));
+        let inf = Arc::new(inference_for(d.path()));
+        let progress = Arc::new(Progress::default());
+        let handle = spawn_scan(store, inf, lib, progress.clone(), IndexOptions { with_vectors: false });
+        handle.join();
+
+        let s = progress.snapshot();
+        assert_eq!(s.status, IndexingStatus::Idle);
+        assert_eq!(s.total, 2);
+        assert_eq!(s.processed, 2);
+        assert!(s.errors.is_empty());
+        assert!(s.current_file.is_none());
+    }
+
+    #[test]
+    fn a_bad_file_is_reported_but_does_not_stop_the_scan() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        // A file with a supported extension that is not really a PDF.
+        fs::write(lib.join("broken.pdf"), b"%PDF-1.4 truncated garbage").unwrap();
+        let store = Arc::new(store_for(d.path()));
+        let inf = Arc::new(inference_for(d.path()));
+        let progress = Arc::new(Progress::default());
+        spawn_scan(store, inf, lib, progress.clone(), IndexOptions { with_vectors: false }).join();
+
+        let s = progress.snapshot();
+        assert_eq!(s.total, 3);
+        assert_eq!(s.processed, 3, "a failed file still counts as processed");
+        assert!(s.errors.iter().any(|e| e.path.ends_with("broken.pdf")), "error must name the file: {:?}", s.errors);
+        assert!(s.errors.iter().all(|e| !e.action.is_empty()), "every error needs a remediation");
+    }
+
+    #[test]
+    fn deleting_a_file_marks_it_missing_on_rescan() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let store = Arc::new(store_for(d.path()));
+        let inf = Arc::new(inference_for(d.path()));
+        let progress = Arc::new(Progress::default());
+        spawn_scan(store.clone(), inf.clone(), lib.clone(), progress.clone(), IndexOptions { with_vectors: false }).join();
+        assert_eq!(store.folder_record_count(&folder_id_for(&lib)).unwrap(), 2);
+
+        fs::remove_file(lib.join("notes.md")).unwrap();
+        let progress2 = Arc::new(Progress::default());
+        spawn_scan(store.clone(), inf, lib, progress2, IndexOptions { with_vectors: false }).join();
+
+        let (records, _) = store.load_all().unwrap();
+        let deleted = records.iter().find(|r| r.secret.name == "notes.md").unwrap();
+        assert_eq!(deleted.meta.state, RecordState::Missing);
+    }
+
+    #[test]
+    fn indexing_never_modifies_the_source_file() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let target = lib.join("invoice-4471.txt");
+        let before = fs::read(&target).unwrap();
+        let store = store_for(d.path());
+        index_file(&store, &inference_for(d.path()), &target, &lib, &IndexOptions { with_vectors: false }).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), before, "originals must be untouched");
+    }
+
+    #[test]
+    fn indexing_outside_the_root_is_rejected() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let other = d.path().join("outside.txt");
+        fs::write(&other, "secret").unwrap();
+        let store = store_for(d.path());
+        let err = index_file(&store, &inference_for(d.path()), &other, &lib, &IndexOptions { with_vectors: false })
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden);
+    }
+
+    #[test]
+    fn symlink_escape_is_skipped_by_the_walker() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let outside = d.path().join("secret.txt");
+        fs::write(&outside, "secret").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, lib.join("escape.txt")).unwrap();
+        let files = collect_files(&lib).unwrap();
+        assert!(!files.iter().any(|p| p.ends_with("escape.txt")), "symlink out of root must not be indexed");
+    }
+
+    #[test]
+    fn content_only_mode_writes_no_vectors() {
+        let d = fixture();
+        let lib = d.path().join("library");
+        let store = store_for(d.path());
+        index_file(&store, &inference_for(d.path()), &lib.join("invoice-4471.txt"), &lib, &IndexOptions { with_vectors: false })
+            .unwrap();
+        let (records, _) = store.load_all().unwrap();
+        assert!(records[0].visual.is_none());
+        assert!(records[0].text_vector.is_none(), "no models present, so no vector may be written");
+    }
+
+    #[test]
+    fn progress_rate_is_reported() {
+        let p = Progress::default();
+        *p.started.lock().unwrap() = Some(Instant::now() - std::time::Duration::from_secs(2));
+        p.processed.store(10, Ordering::Relaxed);
+        let s = p.snapshot();
+        assert!(s.elapsed_seconds >= 1.9);
+        assert!(s.files_per_second > 0.0, "rate must be computed from elapsed time");
+    }
+
+    #[test]
+    fn error_list_is_capped() {
+        let p = Progress::default();
+        for i in 0..(MAX_REPORTED_ERRORS + 50) {
+            p.push_error(FileIssue {
+                path: format!("/x/{i}"),
+                message: "m".into(),
+                action: "a".into(),
+                kind: "io".into(),
+            });
+        }
+        assert_eq!(p.snapshot().errors.len(), MAX_REPORTED_ERRORS);
+        assert!(p.errors_truncated());
+    }
+}

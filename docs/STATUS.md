@@ -21,7 +21,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Lane | Status | Owner |
 | --- | --- | --- |
 | Frontend and desktop search UX | Development checks green; independent review FAIL; repairs active | Space Bunny UI |
-| Tauri backend and encrypted index | In progress | Space Bunny backend |
+| Tauri backend and encrypted index | Initial handoff compile-unverified; compile repairs and real fixture smoke active | Space Bunny backend |
 | Portable local inference and verified model setup | In progress | Space Bunny inference |
 | Integration and native macOS validation | Pending first working slice | Coordinator |
 | Audio/video and remaining feature parity | Pending core slice | Subsequent builders |
@@ -29,6 +29,14 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Windows runtime validation | Explicitly deferred by user | Later validation |
 
 No semantic search, native build, or visual parity test is reported as passed yet.
+
+## Backend handoff
+
+The initial backend worker returned without a text report; a follow-up recovered its actual evidence and known failures.
+Only helper OCR and generated icons were reported as run successfully, not the Rust backend or index/search tests.
+The worker is repairing known compilation defects and must produce a real selected-fixture indexing/search smoke before review.
+The verification runner now uses the backend's actual HEFTY_INDEX_DIR and HEFTY_MODEL_ROOT environment names, with a passing environment-isolation unit test.
+The evidence boundary and repair assignment are recorded in docs/verification/004-backend-handoff.md.
 
 ## Frontend gate and independent review
 

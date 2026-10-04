@@ -12,8 +12,7 @@ use std::process::Command;
 fn main() {
     emit_icons();
     build_macos_helper();
-    tauri_build::try_build(tauri_build::Attributes::new().codegen_placeholder("hefty-search"))
-        .expect("failed to run tauri-build");
+    tauri_build::try_build(tauri_build::Attributes::new()).expect("failed to run tauri-build");
 }
 
 /// Regenerate the app icon if the generator or the Swift runtime is available.
@@ -33,16 +32,20 @@ fn emit_icons() {
     if dst.exists() {
         return;
     }
-    match Command::new("swiftc")
-        .arg("-O")
-        .arg(&src)
-        .arg("-o")
-        .arg(&dst)
-        .status()
-    {
-        Ok(s) if s.success() => println!("cargo:warning=generated original app icon"),
+    // Compile the generator, then run it. Two steps because icon.swift writes
+    // the container itself rather than depending on iconutil or a temporary
+    // iconset directory.
+    let gen = out_dir.join("icon_generator");
+    let compiled = Command::new("swiftc").arg("-O").arg(&src).arg("-o").arg(&gen).status();
+    match compiled {
+        Ok(s) if s.success() => {}
+        Ok(_) => return println!("cargo:warning=icon generator failed to compile; using defaults"),
+        Err(e) => return println!("cargo:warning=swiftc unavailable ({e}); skipping icon generation"),
+    }
+    match Command::new(&gen).arg(&dst).status() {
+        Ok(s) if s.success() => println!("cargo:warning=generated original app icon at {}", dst.display()),
         Ok(_) => println!("cargo:warning=icon generation failed; bundler will use defaults"),
-        Err(e) => println!("cargo:warning=swiftc unavailable ({e}); skipping icon generation"),
+        Err(e) => println!("cargo:warning=icon generator could not run ({e})"),
     }
 }
 
@@ -56,7 +59,7 @@ fn build_macos_helper() {
     let bin = out_dir.join("heifty_helper");
     println!("cargo:rerun-if-changed=native/heifty_helper.swift");
     if bin.exists() {
-        println!("cargo:rustc-env={}={}", super::HELPER_ENV_NAME, bin.display());
+        println!("cargo:rustc-env=HEFTY_HELPER_PATH={}", bin.display());
         return;
     }
     match Command::new("swiftc")
