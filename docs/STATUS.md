@@ -17,6 +17,9 @@ That historical-artifact inspection finished with no accessible window and no GU
 Reliable explicit native launch/reopen and shortcut-conflict fallback are assigned separately in issue #12 and draft PR #13.
 Coordinator current-source watcher privacy/reopen/in-flight representatives and 17 watcher, 165 library, 25 indexing, six namespace, eight action cases pass; fresh-context criticism remains active.
 See docs/verification/062-coordinator-watcher-and-native-boundaries.md for the corrected loop claim and source/runtime boundaries.
+Fresh-context watcher review returned FAIL: aliased private-root paths bypass exclusions, and the reopen expectation compares canonical identity to a raw fixture spelling.
+Coordinator differential production tests pass with tmp-real and fail with its tmp-link alias, confirming the topology gap; watcher merge is held for repair and re-review.
+Concurrent-publication cleanup, unreadable traversal and cross-root queue-loss findings are source-inspected hypotheses until their dedicated regressions execute.
 The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
 The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
 Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.

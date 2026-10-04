@@ -12,6 +12,8 @@ No failure or ignore was reported in those five targets.
 Rust format and clippy with warnings denied passed; the original-icon build-script notice is not a Rust lint diagnostic.
 Runs used .local/corpus-revision/target, .local/watchers/tmp, Cargo offline, and a process-local ORT location.
 The fresh-context Space Bunny critic is still reviewing the privacy/restart/removal slice separately.
+Subsequent review returned FAIL under an aliased temporary directory; the coordinator reproduced both privacy and reopen failures in the same-input, two-topology comparison recorded in docs/reviews/007-watcher-privacy-restart.md.
+The seventeen-pass result above is historical evidence for the non-aliased temporary-root topology, not current acceptance of the watcher slice.
 These executed gates do not establish throughput, Windows runtime, GUI restart, ASR cost, or unreadable-subtree reconciliation behavior.
 
 ## Builder claim correction

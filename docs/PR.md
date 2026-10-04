@@ -12,6 +12,7 @@ Plans, contracts, history, and runnable evidence remain versioned under docs/.
 - Audio/video: #6
 - Native verification/independent review: #7
 - Reference/remaining parity: #8
+- Watcher alias-topology repair: #14
 
 The user's latest instruction selects opencode/space-bunny-free for builders and separate fresh-context critics.
 This is independent-context review, not cross-model acceptance.
@@ -51,6 +52,8 @@ The fresh-context Space Bunny baseline critic passed ce25a12 and identified six 
 Persistent Backpack proceeds separately in [PR #11](https://github.com/zeeshanhaque21/hefty-search/pull/11), tracked by issue #10.
 Coordinator current watcher source now passes three privacy/reopen/in-flight representatives and 17 watcher, 165 library, 25 indexing, six namespace and eight action cases; fresh-context review is active.
 Historical native-artifact startup exposed no accessible window, so GUI search/rendering remain unverified; launch/fallback repairs proceed in [PR #13](https://github.com/zeeshanhaque21/hefty-search/pull/13), tracked by issue #12.
+Fresh-context watcher review returned FAIL under aliased temporary-root topology; coordinator paired production tests reproduce the private-data exclusion and reopen failures.
+The watcher merge is held until repair and fresh re-review; the earlier seventeen-pass run covers only its stated non-aliased topology.
 
 Production protocol admission is now acquired before spawn, with coordinator burst/capacity checks passing.
 Backend corpusRevision publication, fully idle scope-safe refresh, cheap readiness, and the updated native wrapper targets pass their [joined coordinator gates](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/048-coordinator-bounded-dispatch-and-joined-gates.md).
