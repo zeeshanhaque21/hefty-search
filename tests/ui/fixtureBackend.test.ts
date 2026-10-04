@@ -51,6 +51,23 @@ describe('fixture backend', () => {
     expect(status.ready).toBe(true);
     expect(status.progress).toBe(1);
   });
+
+  /**
+   * The synthetic corpus is fixed, so its published generation is a constant 0.
+   * That is the whole point: nothing here advances it on a timer or on a poll, so
+   * a passing test can never be explained by a fixture pretending to be a
+   * republishing indexer. Tests that need a moving generation drive it through a
+   * controlled `getState` instead.
+   */
+  it('reports a constant published generation and never advances it on its own', async () => {
+    const backend = createFixtureBackend();
+    expect((await backend.getState()).corpusRevision).toBe(0);
+
+    await backend.addFolders(['/fixtures/extra']);
+    await backend.prepareModels();
+    await backend.search({ query: 'bridge' });
+    expect((await backend.getState()).corpusRevision).toBe(0);
+  });
 });
 
 /**

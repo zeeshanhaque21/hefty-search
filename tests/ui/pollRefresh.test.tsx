@@ -283,7 +283,7 @@ describe('corpus revision freshness', () => {
    * A backend whose published corpus can be swapped while every other visible
    * piece of state stays byte for byte the same.
    */
-  function corpus() {
+  function corpus(options: { idle?: boolean } = {}) {
     let revision: unknown = 1;
     let results = [RESULT];
     let folders = FOLDERS;
@@ -294,31 +294,33 @@ describe('corpus revision freshness', () => {
       semanticReady: false,
       warnings: [],
     }));
-    const backend = createFixtureBackend({
-      search,
-      getState: async (): Promise<AppState> => ({
-        folders,
-        // Terminal, so the status-transition signal does NOT move.
-        indexing: {
-          status: 'completed',
-          processed: 40,
-          total: 40,
-          elapsedSeconds: 20,
-          filesPerSecond: 0,
-          errors: [],
-        },
-        // Downloading, so the panel is still polling. Steady, so the
-        // availability signal does not move either.
-        models: { ready: false, downloading: true, progress: 0.4, message: '' },
-        settings: { ...DEFAULT_SETTINGS },
+    const getState = vi.fn(async (): Promise<AppState> => ({
+      folders,
+      // Terminal, so the status-transition signal does NOT move.
+      indexing: {
+        status: 'completed',
+        processed: 40,
+        total: 40,
+        elapsedSeconds: 20,
+        filesPerSecond: 0,
         errors: [],
-        corpusRevision: revision as number | undefined,
-      }),
-    });
+      },
+      // By default downloading, so the pre-existing busy gate keeps the poll
+      // running. `idle` turns that off: nothing is moving at all, which is the
+      // state a real panel spends almost all of its life in.
+      models: options.idle
+        ? { ready: false, downloading: false, progress: 0, message: 'Models are not loaded yet.' }
+        : { ready: false, downloading: true, progress: 0.4, message: '' },
+      settings: { ...DEFAULT_SETTINGS },
+      errors: [],
+      corpusRevision: revision as number | undefined,
+    }));
+    const backend = createFixtureBackend({ search, getState });
 
     return {
       backend,
       search,
+      getState,
       /** Publish a new index generation without touching status or settings. */
       publish(next: unknown, nextResults = results) {
         revision = next;
@@ -329,6 +331,8 @@ describe('corpus revision freshness', () => {
         folders = [];
       },
       revision: () => revision,
+      /** What the published corpus currently contains. */
+      corpus: () => results,
     };
   }
 
@@ -509,7 +513,17 @@ describe('corpus revision freshness', () => {
     let hold = true;
     const search = vi.fn<Backend['search']>(async (request: SearchRequest) => {
       if (hold) await gate;
-      return { query: request.query, results: [RESULT], total: 1, semanticReady: false, warnings: [] };
+      // Whatever the published corpus holds right now, so the refresh after the
+      // republication answers with the new set and the stale one answers with the
+      // old. A frozen result list would make both identical and prove nothing.
+      const current = ctl.corpus();
+      return {
+        query: request.query,
+        results: current,
+        total: current.length,
+        semanticReady: false,
+        warnings: [],
+      };
     });
     const backend = createFixtureBackend({
       search,
@@ -572,7 +586,17 @@ describe('corpus revision freshness', () => {
     // An unusable scope is refused, not searched loosely: widening it to the
     // whole library would show results the query never asked for.
     expect(ctl.search.mock.calls.length).toBe(before);
-    await waitFor(() => expect(screen.getByText(/matches nothing|no indexed folder matches/i)).toBeVisible());
+    // The refusal is reported twice on purpose: on the scope control that cannot be
+    // resolved, and as the search error. Either one is honest; both are checked by
+    // their container rather than by text, because the wording appears twice.
+    await waitFor(() =>
+      expect(document.querySelectorAll('.scopes-error').length).toBeGreaterThan(0),
+    );
+    expect(
+      Array.from(document.querySelectorAll('.scopes-error')).some((node) =>
+        /matches nothing|no indexed folder matches/i.test(node.textContent ?? ''),
+      ),
+    ).toBe(true);
     // Waited for, not sampled: the clear and the message land in the same flush.
     await waitFor(() => expect(screen.queryByText('late.jpg')).toBeNull());
   });

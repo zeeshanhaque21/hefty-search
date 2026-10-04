@@ -358,9 +358,14 @@ fn timed_audio_occurrence_preview_carries_additive_fields_over_the_wire() {
         .unwrap_or_else(|| panic!("audio preview must carry a localUrl: {response}"));
     println!("get_preview localUrl: {url}");
     let expected_tail = seeded.occurrence_id.replace('#', "%23");
+    let expected_origin = if cfg!(windows) {
+        "http://hefty-media.localhost"
+    } else {
+        "hefty-media://localhost"
+    };
     assert_eq!(
         url,
-        &format!("hefty-media://localhost/{expected_tail}"),
+        &format!("{expected_origin}/{expected_tail}"),
         "the URL must be the scheme plus the percent-encoded opaque id, and nothing else"
     );
     assert!(

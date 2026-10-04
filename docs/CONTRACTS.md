@@ -64,11 +64,35 @@ Tune fusion only with recorded labelled queries and a lexical-only baseline.
 
 ## Frontend state
 
-AppState contains folders, indexing, models, settings, and errors.
+AppState contains folders, indexing, models, settings, errors, and the additive corpusRevision publication signal.
+corpusRevision is a nonnegative process-lifetime index-publication generation, not a persisted clock or filesystem watcher.
+Repeated state polls and settings-only changes do not increment it.
+Frontend consumers accept a missing legacy signal and retain indexing-status transition fallback.
+Changed valid revisions must refresh the current scope-safe query and invalidate older responses even when status stays completed or idle between polls.
 Folder summaries contain id, path, fileCount, and status.
 Indexing contains status, processed, total, currentFile, elapsedSeconds, filesPerSecond, and errors.
 Model status contains ready, downloading, progress, and an actionable message.
 The UI must handle unavailable or evolving backend state without pretending it is a completed search.
+
+## Timestamped media preview
+
+PreviewPayload may additionally contain timestampSeconds and thumbnailUrl.
+A zero timestamp is a real seek position; an absent timestamp is not implicitly zero.
+An authorized media occurrence returns only its selected cached transcript span through the bounded preview-text helper.
+Bare media identifiers do not invent a whole-file transcript aggregation policy, and textless frame occurrences do not invent speech.
+Media duration never substitutes for createdAt.
+
+Source URLs contain encoded opaque record/occurrence identifiers, never caller-supplied absolute paths.
+macOS uses hefty-media://localhost and Windows uses the corresponding hefty-media.localhost HTTP mapping.
+The frontend vets that exact source scheme/host/path separately from image poster URLs and preserves percent-encoded occurrence separators.
+The native handler re-resolves selected-root ownership for each request and supports bounded GET, HEAD, and single byte ranges.
+Admission is acquired before spawning a worker; helper-only concurrency limits do not establish bounded production thread creation.
+No broad file permission, remote playback fallback, socket service, or CORS wildcard is required.
+
+Cached JPEG poster input is capped at 512 KiB before encoding; larger data is omitted rather than truncated.
+Seek occurs once for the current source after metadata is known, without autoplay or resetting user position on timeupdate.
+Invalid or out-of-duration offsets produce a visible explanation rather than a silent clamp.
+Browser loopback decoding, Rust helper delivery, and MockRuntime metadata serialization remain separate checks until a continuous native playback workflow is executed.
 
 ## Inference Rust API
 

@@ -271,3 +271,42 @@ describe('update_settings partial patch', () => {
     expect(getStateCalls).toHaveLength(0);
   });
 });
+
+/**
+ * `get_state` gained the published-index generation as an additive optional field.
+ *
+ * The adapter reads state and nothing else, so the contract worth pinning is that
+ * it neither renames, reorders, validates nor fills the field: the number the
+ * backend reports is the number the panel compares, and a state without the field
+ * stays without it rather than becoming 0. Regenerating the captured envelopes
+ * would not add anything here, so the existing captures are untouched.
+ */
+describe('get_state published generation', () => {
+  it('hands back the generation exactly as the backend reported it', async () => {
+    invoke.mockImplementation(async () => ({
+      folders: [],
+      indexing: { status: 'completed', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
+      models: { ready: true, downloading: false, progress: 1, message: '' },
+      settings: FULL_SETTINGS,
+      errors: [],
+      corpusRevision: 7,
+    }));
+
+    const state = await tauriBackend.getState();
+    expect(state.corpusRevision).toBe(7);
+  });
+
+  it('leaves the generation absent rather than inventing a zero', async () => {
+    invoke.mockImplementation(async () => ({
+      folders: [],
+      indexing: { status: 'completed', processed: 0, total: 0, elapsedSeconds: 0, filesPerSecond: 0, errors: [] },
+      models: { ready: true, downloading: false, progress: 1, message: '' },
+      settings: FULL_SETTINGS,
+      errors: [],
+    }));
+
+    const state = await tauriBackend.getState();
+    // A fabricated 0 would be indistinguishable from a real first publication.
+    expect(state.corpusRevision).toBeUndefined();
+  });
+});

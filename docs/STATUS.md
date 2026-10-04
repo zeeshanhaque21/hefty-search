@@ -8,7 +8,7 @@ The private GitHub repository and draft PR 1 exist.
 The approved plan, architecture RFC, contracts, and acceptance criteria are versioned in this repository.
 Required Muse backend/native-transport, downloader, media, and fresh final-panel reviews are rate-limited, with no verdict or reset time available.
 Coordinator media helper, browser playback, and production-wrapper transport gates pass; fresh Muse reviews remain rate-limited without verdicts.
-Disjoint Space Bunny production-dispatch admission and backend/frontend corpus-revision lanes are active.
+Disjoint Space Bunny production-dispatch admission, backend/frontend corpus-revision, and cheap-readiness polling lanes are active.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -36,7 +36,8 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Model loading latency | Coordinator pinned input, 56 ordinary tests and cache controls pass; FFI reviewer rate-limited and app timing open | Coordinator / blocked Muse |
 | Media preview UI | Coordinator real browser decoding/seek and compact preview checks pass; native playback remains open | Coordinator / blocked Muse |
 | Media metadata transport | Unknown-handler gap reproduced and repaired; coordinator nineteen transport + nine media cases pass | Coordinator / blocked Muse |
-| Corpus publication freshness | Additive process-lifetime revision and scope-safe same-status refresh active; watchers remain unimplemented | Space Bunny backend/UI |
+| Corpus publication freshness | Receiver builder tests pass; fully idle observation and native publication proof active; no watchers | Space Bunny backend/UI |
+| Readiness polling | Loaded-session status is cheap; unloaded full-cache verification still needs removal from polls | Space Bunny inference |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -89,6 +90,10 @@ Its source-level hypothesis, owned paths, and proof boundaries are recorded in d
 Current coordinator browser playback, backend protocol/rescan, and repaired transport evidence supersedes earlier failed helper states in docs/verification/039 through 041.
 Production thread admission still needs repair even though helper byte serving passes.
 The additional corpus-publication signal and dispatch assignments are in docs/verification/042-corpus-revision-and-dispatch-assignment.md.
+Exact WIP 0376dc9 frontend CI fails the new republished.jpg freshness regression while implementation is active; the earlier 209/twelve pass predates that test.
+Remote evidence and the still-locked console are recorded in docs/verification/043-in-progress-revision-ci.md.
+The receiver-only revision tests do not prove fully idle observation, and unloaded native status still hashes the cache on each state request.
+The narrowly granted idle polling and cheap truthful readiness repairs are in docs/verification/044-idle-refresh-and-readiness-boundary.md.
 
 ## Backend handoff
 

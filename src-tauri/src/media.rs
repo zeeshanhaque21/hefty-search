@@ -664,10 +664,11 @@ static MEDIA_INFLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 
 /// Take one of the [`MAX_CONCURRENT_MEDIA_REQUESTS`] permits.
 ///
-/// A permit is taken BEFORE any work starts and dropped when the response is
-/// built, so a request never runs unbounded work off the webview's event loop.
-/// Refusal is immediate and truthful rather than queued without limit.
-fn try_acquire_permit() -> Option<MediaPermit> {
+/// Admission is decided HERE, before any thread is created and before any
+/// filesystem work. A caller that cannot get a permit must refuse immediately
+/// on its own thread rather than spawn a worker that would only be told to
+/// return 503.
+pub fn try_acquire_permit() -> Option<ServePermit> {
     use std::sync::atomic::Ordering;
     // A plain compare-and-swap loop rather than `fetch_update`: it is the
     // documented pre-1.45 idiom, it is one atomic round trip, and it needs no
@@ -683,18 +684,34 @@ fn try_acquire_permit() -> Option<MediaPermit> {
             Ordering::AcqRel,
             Ordering::Acquire,
         ) {
-            Ok(_) => return Some(MediaPermit(Ordering::Release)),
+            Ok(_) => return Some(ServePermit(Ordering::Release)),
             Err(actual) => current = actual,
         }
     }
 }
 
-/// Releases its permit on drop, including on the error paths.
-struct MediaPermit(std::sync::atomic::Ordering);
+/// One admitted worker slot. Unforgeable outside this module: the field is
+/// private and [`try_acquire_permit`] is the only constructor, so a permit can
+/// only be obtained by actually taking one of the four slots.
+///
+/// Holding one is the admission right to run exactly one request. It is dropped
+/// when the worker finishes, panics, or fails to start, so the bound is restored
+/// on every path without any explicit bookkeeping.
+#[must_use = "dropping a permit early would break the admission bound"]
+pub struct ServePermit(std::sync::atomic::Ordering);
 
-impl Drop for MediaPermit {
+impl Drop for ServePermit {
     fn drop(&mut self) {
         MEDIA_INFLIGHT.fetch_sub(1, self.0);
+    }
+}
+
+/// The refusal handed back when no admission slot is free.
+fn busy_error() -> MediaHttpError {
+    MediaHttpError {
+        status: 503,
+        message: "Too many media requests are in flight. Retry in a moment.".into(),
+        content_range: None,
     }
 }
 

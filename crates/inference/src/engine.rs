@@ -37,6 +37,15 @@ const MAX_INTRA_THREADS: usize = 4;
 /// The SigLIP 2 text tower has only 64 learned position embeddings; the manifest pins the same number.
 const SIGLIP_TEXT_MAX_TOKENS: usize = 64;
 
+/// Readiness message while no sessions are loaded.
+///
+/// Deliberately says nothing about the cache. `status` does not hash it, so any wording implying
+/// verification would be a claim it has not checked. `docs/CONTRACTS.md` requires the digests to be
+/// reverified on load and forbids hashing the whole cache on a progress poll; missing and corrupt
+/// files therefore surface as explicit errors from `load` and `prepare_models`, which do read every
+/// byte, rather than as a poll result.
+const NOT_LOADED_MESSAGE: &str = "Models are not loaded. Prepare models to verify the cache and activate inference.";
+
 /// Lazily constructed model objects.
 ///
 /// Models are created only by `load`, then reused for every embed call.
@@ -71,29 +80,31 @@ impl EngineInner {
             progress: 0.0,
             message: String::new(),
         };
-        if self
-            .state
-            .lock()
-            .map(|guard| guard.is_some())
-            .unwrap_or(false)
-        {
-            status.ready = true;
-            status.message = "visual and text models loaded and ready".to_string();
-            return status;
-        }
-        let Ok(manifest) = Manifest::bundled() else {
-            status.message =
-                "bundled model manifest is invalid; reinstall the application".to_string();
-            return status;
-        };
-        match download::verify_all(root, &manifest) {
-            Ok(()) => {
-                status.message = format!(
-                    "pinned files for {} and {} are verified on disk; call load to activate",
-                    manifest.visual.id, manifest.text.id
-                );
+        match self.state.lock() {
+            // Ready means sessions are loaded in memory. Nothing here reads the model cache.
+            Ok(guard) if guard.is_some() => {
+                status.ready = true;
+                status.message = "visual and text models loaded and ready".to_string();
+                return status;
             }
-            Err(error) => status.message = error.message().to_string(),
+            Ok(_) => {
+                status.message = NOT_LOADED_MESSAGE.to_string();
+            }
+            // A poisoned lock means an earlier panic left the state unknowable. Report not-ready and
+            // the restart action; never fall through to anything that could report ready.
+            Err(_) => {
+                status.message =
+                    "inference state was poisoned by an earlier failure; restart the application"
+                        .to_string();
+            }
+        }
+        if downloading {
+            // A download in flight is the actionable next step, and it must not read as though the
+            // cache were complete or verified. `progress` stays 0 here because the live fraction is
+            // reported through `prepare_models`' own progress callback.
+            status.message = format!(
+                "{NOT_LOADED_MESSAGE} A download is in progress; wait for it to finish before loading."
+            );
         }
         status
     }

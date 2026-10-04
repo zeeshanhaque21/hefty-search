@@ -350,6 +350,20 @@ pub struct AppState {
     pub models: ModelStatus,
     pub settings: Settings,
     pub errors: Vec<String>,
+    /// Monotonic publication generation of the searchable corpus.
+    ///
+    /// The renderer polls this state and watches `indexing.status` for
+    /// transitions. A scan that starts and finishes between two polls leaves the
+    /// status unchanged, so a completed-to-completed or idle-to-idle change was
+    /// invisible and the panel could keep serving a stale corpus with no signal.
+    /// This counter makes those changes observable.
+    ///
+    /// It is a PROCESS-LIFETIME counter, not a persisted global sequence: a
+    /// restart may begin again from a lower value. It is not a file mtime, not a
+    /// lexical heuristic, and not `semantic_ready`. It advances only when a real
+    /// index is published after a successful sealed-store load, never on a plain
+    /// poll and never for a settings-only update.
+    pub corpus_revision: u64,
 }
 
 /// How much preview text is available.

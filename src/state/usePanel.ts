@@ -139,19 +139,30 @@ export function usePanel() {
    * become semantic ones. A first index that took ten minutes left an empty or
    * lexical-only result set on screen indefinitely, with no error to explain it.
    *
-   * These are the only two signals, deliberately:
+   * These three signals, deliberately:
    * - `models.ready`, because it changes what a search can match at all.
    * - whether indexing is in a terminal state, because that is when the corpus
    *   stops growing for the current job.
+   * - the generation of the published index, because a corpus can change without
+   *   the job status changing at all.
    *
    * Progress counters, download percentage and elapsed time are deliberately
    * excluded: they move constantly and never change what is findable.
    *
-   * Limitation, not worked around: `IndexingState` exposes no revision or
-   * completion timestamp, so a job that goes completed -> completed, or an
-   * idle -> idle change in the corpus, is not observable from `getState` and
-   * cannot be detected here without a new backend field. That needs
-   * coordinator sign-off, so it is documented rather than faked.
+   * The published-index generation is the third signal, and it exists because the
+   * first two could not see a republish. `IndexingState` exposes no revision and
+   * no completion timestamp, so a `completed` -> `completed` change, or an
+   * `idle` -> `idle` change in the corpus, used to be invisible to `getState`:
+   * removing a folder, renaming a file or deleting one between two polls left the
+   * same status, the same settings and the same models on both sides, and the
+   * results on screen quietly stopped describing the library. The backend now
+   * reports `corpusRevision`, agreed with the coordinator and owned there.
+   *
+   * Limitation, NOT worked around: the poll only runs while indexing is `running`
+   * or the models are downloading. A corpus republished while the panel is fully
+   * idle is therefore not observed until something else starts a poll. Closing
+   * that would mean a permanently running poller, which is a new service rather
+   * than a signal, so it is reported rather than built.
    */
   const indexingTerminal = appState
     ? appState.indexing.status === 'completed' || appState.indexing.status === 'error'
@@ -244,13 +255,43 @@ export function usePanel() {
    * landing inside one transition still produce a single refresh.
    */
   const availabilityKeyRef = useRef(availabilityKey);
+  /*
+   * The published-index generation, the second and now the sharper signal.
+   *
+   * `IndexingState` carries no revision, and that limit is written up below. What
+   * the panel could not see before was an index republished between two polls:
+   * a folder removed, a file renamed, a rescan or a delete all leave `completed`
+   * and the same settings on both sides of the change, so the old availability
+   * key never moved and the results on screen silently stopped describing the
+   * library. The backend now reports the generation of the published index, and
+   * one distinct generation re-runs the current query once.
+   *
+   * `null` means "no usable revision has been observed yet", which is deliberately
+   * not 0: an absent or malformed value is a backend that cannot speak yet, and
+   * treating it as generation 0 would fire a spurious refresh. While it stays
+   * `null` this signal is inert and the status-transition behaviour above is the
+   * whole story, which is what a legacy fixture or mock backend gets.
+   */
+  const corpusRevisionRef = useRef<number | null>(null);
   useEffect(() => {
     if (appState === null) return;
     const previous = availabilityKeyRef.current;
     availabilityKeyRef.current = availabilityKey;
-    // The first state load is the boot, which the debounced search already covers.
-    // `boot` is the pre-state sentinel, so this is not a material change.
-    if (previous === availabilityKey || previous.endsWith(':boot')) return;
+
+    // Only an unsigned safe integer is a generation. NaN, Infinity, a string, a
+    // negative and a fractional value all carry no information, and comparing
+    // any of them with `!==` on every poll is how this turns into a query loop.
+    const raw = appState.corpusRevision;
+    const revision =
+      typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+    const previousRevision = corpusRevisionRef.current;
+    corpusRevisionRef.current = revision;
+
+    const availabilityChanged = previous !== availabilityKey && !previous.endsWith(':boot');
+    // A lower number is not proof of an older corpus, so a restart reading is a
+    // change like any other: refresh once, then settle. Nothing persists here.
+    const revisionChanged = revision !== null && previousRevision !== null && revision !== previousRevision;
+    if (!availabilityChanged && !revisionChanged) return;
     void runSearch();
   }, [appState, availabilityKey, runSearch]);
 

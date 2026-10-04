@@ -11,3 +11,8 @@ Extracted frame paths must stay readable after extraction returns and throughout
 Validate the default extraction configuration, not just an explicit durable-output workaround.
 An upstream LFS digest and linked ETag for the same object are consistency metadata, not independent trust sources or independent reviews.
 Real-fixture gates must inspect skip output and verify the selected source hashes; an early-return test can be counted as passed by Cargo without having exercised media recognition.
+Transport tests must register each production command they claim to exercise and assert an actual handler or binder outcome; an unknown-command error is never binding proof.
+Use published folder identifiers, not hashes invented from a caller's noncanonical path spelling, and reconcile missing records within the scanned root rather than across all selected roots.
+Bound protocol admission before spawning workers; a permit acquired inside a newly created thread bounds serving work but not thread creation.
+Treat viewport geometry and paint visibility separately: unchanged bounds can still be obscured by overlays, and getBoundingClientRect alone can describe hidden details content.
+Do not compare synthetic digest fixtures to real model pins, and keep cache-dependent verification explicitly opt-in while preserving loud failure when selected without its cache.

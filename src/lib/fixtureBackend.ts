@@ -44,6 +44,10 @@ export function emptyAppState(): AppState {
     models: { ready: false, downloading: false, progress: 0, message: '' },
     settings: { ...DEFAULT_SETTINGS },
     errors: [],
+    // The fixture corpus is fixed and synthetic, so its published generation is a
+    // constant 0. Nothing here mimics a republishing indexer: there is no hidden
+    // fallback that advances this field on its own.
+    corpusRevision: 0,
   };
 }
 

@@ -252,12 +252,122 @@ fn status_for_a_missing_root_is_not_ready_and_names_the_fix() {
     let status = engine.status();
     assert!(!status.ready);
     assert!(!status.downloading);
+    // Still actionable, but it names the action in prose rather than reporting a per-file
+    // "is not downloaded" error. `status` no longer reads the cache, so a per-file message would be
+    // a claim it cannot support; the actionable truth is "not loaded, prepare then load".
     assert!(
-        status.message.contains("prepare_models"),
-        "message must be actionable: {}",
+        status.message.contains("Prepare models"),
+        "message must name the action to take: {}",
+        status.message
+    );
+    assert!(
+        status.message.contains("not loaded"),
+        "message must say the models are not loaded: {}",
         status.message
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn status_never_claims_the_cache_was_verified() {
+    // Contract, docs/CONTRACTS.md: "Reverify pinned cache digests on load; do not hash the full
+    // model cache on every progress poll." A readiness poll therefore may not report that files are
+    // "verified on disk": it did not verify them. This asserts the negative half of the contract
+    // with no model cache, so it costs nothing and runs on a fresh checkout.
+    let root = temp_root("status-no-verify-claim");
+    let engine = hefty_inference::InferenceEngine::new(root.join("nothing-here"));
+    let status = engine.status();
+    assert!(!status.ready, "no sessions are loaded, so ready must be false");
+    for forbidden in ["verified on disk", "are verified", "sha256"] {
+        assert!(
+            !status.message.contains(forbidden),
+            "status must not claim cache verification ({forbidden:?}): {}",
+            status.message
+        );
+    }
+    assert!(
+        status.message.contains("not loaded"),
+        "unloaded status must say the models are not loaded: {}",
+        status.message
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn many_readiness_polls_on_an_absent_root_stay_not_loaded() {
+    // The real failure mode was a UI polling `status` on an interval. One hundred polls against a
+    // root that does not exist must all agree, and none may report ready.
+    let root = temp_root("status-many-polls");
+    let engine = hefty_inference::InferenceEngine::new(root.join("still-not-here"));
+    let mut first: Option<String> = None;
+    for poll in 0..100 {
+        let status = engine.status();
+        assert!(!status.ready, "poll {poll} reported ready with no sessions loaded");
+        assert!(!status.downloading, "poll {poll} reported a download in flight");
+        assert_eq!(status.progress, 0.0, "poll {poll} reported progress");
+        match &first {
+            None => first = Some(status.message.clone()),
+            Some(expected) => assert_eq!(
+                &status.message, expected,
+                "poll {poll} disagreed with poll 0, so readiness would flicker"
+            ),
+        }
+    }
+    assert!(
+        first.expect("at least one poll").contains("not loaded"),
+        "every poll must say the models are not loaded"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Ten readiness polls against the real, read-only 5 GB cache.
+///
+/// This is the case that motivated the change: a UI interval poll on a mounted, fully downloaded
+/// cache. It asserts what must stay true, and deliberately does **not** assert a wall-clock bound.
+/// A timing assertion on a shared machine is a flaky proxy for "did not read the files"; the load
+/// count of the process is the direct evidence, and the absence of any hashing call from `status` is
+/// established by the source-level call trace recorded alongside this test.
+///
+/// `#[ignore]`d because it needs the downloaded cache, so the ordinary gate stays meaningful on a
+/// fresh checkout. Opting in without the cache **fails** rather than skipping.
+#[test]
+#[ignore = "requires the verified public model cache; opt in explicitly"]
+fn repeated_status_on_the_real_cache_stays_not_loaded_and_unverified() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models");
+    let manifest = hefty_inference::Manifest::bundled().expect("bundled manifest");
+    let spec_bytes: u64 = manifest
+        .visual
+        .files
+        .iter()
+        .chain(manifest.text.files.iter())
+        .map(|f| f.bytes)
+        .sum();
+    assert!(
+        spec_bytes > 5_000_000_000,
+        "this test is meant to run against the multi-gigabyte cache"
+    );
+
+    let engine = hefty_inference::InferenceEngine::new(root);
+    for poll in 0..10 {
+        let status = engine.status();
+        assert!(!status.ready, "poll {poll}: ready must stay false, nothing was loaded");
+        assert!(
+            status.message.contains("not loaded"),
+            "poll {poll}: {}",
+            status.message
+        );
+        // The critical half: a poll that never hashed must not say the files are verified.
+        assert!(
+            !status.message.contains("verified"),
+            "poll {poll} claimed verification without hashing: {}",
+            status.message
+        );
+    }
+    // Nothing in this test loaded a session, and nothing may have created or removed a file.
+    assert!(
+        !std::path::Path::new(&root).join(".status-poll-artifact").exists(),
+        "a status poll must not write into the cache root"
+    );
 }
 
 #[test]

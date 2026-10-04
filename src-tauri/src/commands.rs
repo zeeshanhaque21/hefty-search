@@ -676,9 +676,36 @@ fn start_scan(state: &Backend) -> Result<()> {
         ));
     }
     // Join in the background so the command returns immediately.
+    //
+    // The scan thread itself has no AppState, so it cannot rebuild the in-memory
+    // index. Without this publication the records it just wrote stayed invisible
+    // to search until some unrelated command happened to refresh. Publishing here
+    // is also what advances `corpusRevision`, so a scan that starts and finishes
+    // between two renderer polls becomes observable even though the status is
+    // unchanged.
+    let (index_slot, revision) = state.corpus_handles();
+    let store = state.store.clone();
+    let errors = state.errors.clone();
     std::thread::spawn(move || {
         for h in handles {
             h.join();
+        }
+        // Rebuild from the sealed store. A failure is reported and publishes
+        // nothing, so the revision never claims a corpus that was not installed.
+        match store.load_all().and_then(|(records, _)| {
+            let (occurrences, problems) = store.load_occurrences()?;
+            if !problems.is_empty() {
+                errors.lock().expect("errors lock").extend(problems);
+            }
+            Ok(crate::search::SearchIndex::build_with_media(&records, &occurrences))
+        }) {
+            Ok(built) => crate::state::publish_built_corpus(&index_slot, &revision, built),
+            Err(e) => {
+                errors.lock().expect("errors lock").push(format!(
+                    "Indexing finished, but the results could not be published: {}",
+                    e.message
+                ));
+            }
         }
     });
     Ok(())

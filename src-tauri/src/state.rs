@@ -16,6 +16,7 @@ use crate::search::SearchIndex;
 use crate::store::{QuarantineEntry, Store};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Persisted, non-sensitive preferences. Kept in a small JSON file next to the
@@ -25,9 +26,37 @@ struct SettingsFile {
     settings: Settings,
 }
 
+/// Install a freshly built corpus and advance the publication generation.
+///
+/// Both happen under the single index write lock, which is what prevents a
+/// reader from observing a new revision while still searching the previous
+/// snapshot. The index is built by the caller BEFORE this is called, so no lock
+/// is held across the build and no database mutex is held here.
+fn publish_corpus(
+    index: &RwLock<SearchIndex>,
+    revision: &AtomicU64,
+    built: SearchIndex,
+) {
+    let mut slot = index.write().expect("index write lock");
+    *slot = built;
+    revision.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Publish a corpus built by the background scan thread.
+pub(crate) fn publish_built_corpus(
+    index: &RwLock<SearchIndex>,
+    revision: &AtomicU64,
+    built: SearchIndex,
+) {
+    publish_corpus(index, revision, built);
+}
+
 pub struct AppState {
     pub store: Arc<Store>,
-    pub index: RwLock<SearchIndex>,
+    /// Shared so the background scan thread can publish a finished corpus without
+    /// holding a handle to the whole `AppState`. `Arc` derefs, so existing
+    /// `state.index.read()` callers are unchanged.
+    pub index: Arc<RwLock<SearchIndex>>,
     pub inference: Arc<InferenceBridge>,
     pub progress: Arc<Progress>,
     pub settings: Mutex<Settings>,
@@ -43,9 +72,19 @@ pub struct AppState {
     pub model_root: PathBuf,
     /// Bounded local media extraction: speech and frame sampling.
     pub media: Arc<crate::media::MediaBridge>,
+    /// Monotonic corpus publication generation. See
+    /// [`crate::model::AppState::corpus_revision`]: process-lifetime, bumped
+    /// only when a real index is published.
+    corpus_revision: Arc<AtomicU64>,
 }
 
 impl AppState {
+    /// The shared publication handles, cloned by the background scan thread so it
+    /// can publish a finished corpus without a handle to the whole AppState.
+    pub(crate) fn corpus_handles(&self) -> (Arc<RwLock<SearchIndex>>, Arc<AtomicU64>) {
+        (self.index.clone(), self.corpus_revision.clone())
+    }
+
     /// Open the store, rebuild the in-memory index, and recover any
     /// interrupted indexing work.
     pub fn open(index_dir: PathBuf, model_root: PathBuf) -> Result<Self> {
@@ -63,7 +102,7 @@ impl AppState {
         let (occurrences, _occ_problems) = store.load_occurrences()?;
 
         let state = Self {
-            index: RwLock::new(SearchIndex::build_with_media(&records, &occurrences)),
+            index: Arc::new(RwLock::new(SearchIndex::build_with_media(&records, &occurrences))),
             inference: Arc::new(InferenceBridge::new(model_root.clone())),
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
@@ -77,6 +116,11 @@ impl AppState {
                 &model_root,
                 &index_dir.join("scratch"),
             )),
+            // Opening builds and installs an index from a successful sealed store
+            // load, and that IS a publication, so the first observable revision
+            // is 1. A failed load returns Err before this point and therefore
+            // never publishes.
+            corpus_revision: Arc::new(AtomicU64::new(1)),
         };
 
         state.load_settings()?;
@@ -96,7 +140,7 @@ impl AppState {
         let (records, quarantine) = store.load_all()?;
         let (occurrences, _occ_problems) = store.load_occurrences()?;
         let state = Self {
-            index: RwLock::new(SearchIndex::build_with_media(&records, &occurrences)),
+            index: Arc::new(RwLock::new(SearchIndex::build_with_media(&records, &occurrences))),
             inference: Arc::new(InferenceBridge::new(model_root.clone())),
             progress: Arc::new(Progress::default()),
             settings: Mutex::new(Settings::default()),
@@ -110,6 +154,11 @@ impl AppState {
             )),
             model_root,
             store,
+            // Opening builds and installs an index from a successful sealed
+            // store load, and that IS a publication, so the first observable
+            // revision is 1. A failed load returns Err before this point and
+            // therefore never publishes.
+            corpus_revision: Arc::new(AtomicU64::new(1)),
         };
         state.load_settings()?;
         state.recover()?;
@@ -124,8 +173,12 @@ impl AppState {
             .iter()
             .filter(|r| r.meta.state == crate::store::RecordState::Indexed)
             .count();
-        *self.index.write().expect("index write lock") =
-            SearchIndex::build_with_media(&records, &occurrences);
+        // Build outside the lock, then publish both the index and the revision
+        // under the single write lock. Doing the two together is what prevents a
+        // reader from seeing a new revision while still searching the old
+        // snapshot. The store lock is NOT held across the build: `load_all`
+        // above already released it, so no database mutex is held here.
+        publish_corpus(&self.index, &self.corpus_revision, SearchIndex::build_with_media(&records, &occurrences));
         *self.quarantine.lock().expect("quarantine lock") = quarantine;
         // A corrupt occurrence is reported without taking the record down.
         if !occ_problems.is_empty() {
@@ -289,6 +342,9 @@ impl AppState {
             models: models.clone(),
             settings: self.settings.lock().expect("settings lock").clone(),
             errors,
+            // Read after the publication lock above, so the value always
+            // describes an index that is already installed.
+            corpus_revision: self.corpus_revision.load(Ordering::SeqCst),
         })
     }
 

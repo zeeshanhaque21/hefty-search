@@ -1666,6 +1666,30 @@ fn removing_a_folder_revokes_its_media_occurrences_and_keeps_originals() {
     );
 }
 
+/// Drive the REAL background scan and wait for it, aborting on failure.
+///
+/// Bounded in two ways: a hard deadline, and an assertion that the status is not
+/// Error on every poll, so a failed scan surfaces instead of spinning until the
+/// deadline.
+fn wait_for_completed_scan(state: &AppState) {
+    hefty_search::commands::start_scan_for_test(state).expect("a scan must start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let snap = state.progress.snapshot();
+        assert_ne!(
+            snap.status,
+            hefty_search::model::IndexingStatus::Error,
+            "the scan reported an error: {:?}",
+            snap.errors
+        );
+        if matches!(snap.status, hefty_search::model::IndexingStatus::Completed) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the scan did not finish: {snap:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// The published state must expose a corpus generation.
 ///
 /// The renderer polls state and watches `indexing.status` for transitions. A
@@ -1738,6 +1762,12 @@ fn a_scan_completing_between_polls_is_visible_only_through_the_revision() {
     let state = backend(dir.path());
     let app = hefty_search::commands::add_folders_impl(&state, vec![library.to_string_lossy().into_owned()]).unwrap();
     let folder_id = app.folders[0].id.clone();
+
+    // Drive a real background scan FIRST, so both snapshots are taken in the
+    // same settled status. `index_folder_sync` leaves the status Idle, which
+    // would have made this comparison trivially unequal for the wrong reason.
+    wait_for_completed_scan(&state);
+    // The sync helper publishes the first corpus without touching the status.
     hefty_search::commands::index_folder_sync(&state, &library).unwrap();
 
     // State as the renderer sees it once indexing has settled.
@@ -1748,17 +1778,7 @@ fn a_scan_completing_between_polls_is_visible_only_through_the_revision() {
     // A file appears and a real background scan runs to completion. By the time
     // the renderer next polls, the status is exactly what it already was.
     fs::write(library.join("second.txt"), "secondmarker added later").unwrap();
-    hefty_search::commands::start_scan_for_test(&state).expect("a scan must start");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        let snap = state.progress.snapshot();
-        assert_ne!(snap.status, hefty_search::model::IndexingStatus::Error, "{:?}", snap.errors);
-        if matches!(snap.status, hefty_search::model::IndexingStatus::Completed) {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "the scan did not finish: {snap:?}");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    wait_for_completed_scan(&state);
 
     let after = state.app_state().unwrap();
     assert_eq!(
