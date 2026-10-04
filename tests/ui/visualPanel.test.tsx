@@ -133,18 +133,58 @@ describe('panel resting state matches the reference frames', () => {
     await waitFor(() => expect(document.body.classList.contains('is-fixture')).toBe(false));
   });
 
-  it('keeps count and shortcut hints available without permanent chrome', async () => {
+  it('shows no resting chrome below the results sheet', async () => {
     await showResults();
 
-    // Count and readiness are real information, so they are in the document and
-    // announced, just not in the reference's resting chrome.
+    // A collapsed full-width bar under the Backpack button is still chrome the
+    // reference does not have. There must be no such bar at rest.
+    expect(document.querySelector('.detail-disclosure')).toBeNull();
+    expect(screen.queryByText(/⌥Space preview/)).not.toBeVisible();
+    expect(screen.queryByText(/indexing .+ · models .+/i)).not.toBeVisible();
+
+    // Nothing is drawn after the floating Backpack button.
+    const stack = document.querySelector('[data-panel-chrome]') as HTMLElement;
+    const fab = screen.getByRole('button', { name: 'Backpack' });
+    const after = Array.from(stack.children).filter(
+      (node) => node.compareDocumentPosition(fab) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(after).toHaveLength(0);
+  });
+
+  it('keeps count and readiness reachable through the filter row', async () => {
+    const { user } = await showResults();
+
+    // Real information, so it is in the document and announced even while
+    // hidden, and it lives inside the one collapsed row rather than a bar of
+    // its own.
     expect(screen.getByText(/^\d+ matches?/)).toBeInTheDocument();
     expect(screen.getByText(/indexing .+ · models .+/i)).toBeInTheDocument();
-
-    const disclosure = document.querySelector('.detail-disclosure') as HTMLDetailsElement | null;
-    expect(disclosure).not.toBeNull();
-    expect(disclosure?.open).toBe(false);
     expect(screen.getByText(/⌥Space preview/)).toBeInTheDocument();
+
+    const sheet = document.querySelector('.filter-sheet') as HTMLDetailsElement;
+    expect(sheet.contains(screen.getByText(/⌥Space preview/))).toBe(true);
+    expect(sheet.open).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Show filters' }));
+    expect(screen.getByText(/^\d+ matches?/)).toBeVisible();
+    expect(screen.getByText(/indexing .+ · models .+/i)).toBeVisible();
+    expect(screen.getByText(/⌥Space preview/)).toBeVisible();
+  });
+
+  it('names the photo result group IMAGES like the reference, filters aside', async () => {
+    await showResults();
+
+    // The reference crop's group header reads IMAGES. Only the result group
+    // heading changes; the kind filter chip and the `type:photo` token keep
+    // saying Photos, because those are filter semantics.
+    const heading = screen.getByRole('heading', { name: /images/i });
+    expect(heading.textContent).toBe('Images');
+    expect(screen.getByRole('listbox', { name: 'Images' })).toBeInTheDocument();
+
+    const { user } = await type('bridge');
+    await user.click(screen.getByRole('button', { name: 'Show filters' }));
+    const chips = screen.getByRole('group', { name: /kind filter/i });
+    expect(chips).toHaveTextContent('Photos');
   });
 
   it('reports a scope refusal outside the collapsed filter row', async () => {

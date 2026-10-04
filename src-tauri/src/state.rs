@@ -60,7 +60,7 @@ impl AppState {
         let key_provider = crate::crypto::OsKeychainProvider::new(&index_dir);
         let store = Arc::new(Store::open(&index_dir.join("index.sqlite"), &key_provider)?);
         let (records, quarantine) = store.load_all()?;
-        let (occurrences, occ_problems) = store.load_occurrences()?;
+        let (occurrences, _occ_problems) = store.load_occurrences()?;
 
         let state = Self {
             index: RwLock::new(SearchIndex::build_with_media(&records, &occurrences)),
@@ -91,7 +91,7 @@ impl AppState {
         let key_provider = crate::crypto::FixedKeyProvider::new(seed);
         let store = Arc::new(Store::open(&index_dir.join("index.sqlite"), &key_provider)?);
         let (records, quarantine) = store.load_all()?;
-        let (occurrences, occ_problems) = store.load_occurrences()?;
+        let (occurrences, _occ_problems) = store.load_occurrences()?;
         let state = Self {
             index: RwLock::new(SearchIndex::build_with_media(&records, &occurrences)),
             inference: Arc::new(InferenceBridge::new(model_root.clone())),

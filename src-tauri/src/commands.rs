@@ -261,11 +261,13 @@ pub fn rename_file(state: S<'_>, result_id: String, new_name: String) -> Result<
     indexer::index_file(
         &state.store,
         &state.inference,
+        &state.media,
         &new_path,
         &root,
         &IndexOptions {
             with_vectors: false,
         },
+        &|| false,
     )?;
     state.refresh_index()?;
     state.app_state()
@@ -491,6 +493,7 @@ fn start_scan(state: &Backend) -> Result<()> {
         handles.push(indexer::spawn_scan(
             state.store.clone(),
             state.inference.clone(),
+            state.media.clone(),
             root,
             state.progress.clone(),
             IndexOptions { with_vectors },
@@ -519,7 +522,15 @@ pub fn index_folder_sync(state: &Backend, root: &Path) -> Result<usize> {
     };
     let mut indexed = 0usize;
     for f in &files {
-        indexer::index_file(&state.store, &state.inference, f, &canonical, &opts)?;
+        indexer::index_file(
+            &state.store,
+            &state.inference,
+            &state.media,
+            f,
+            &canonical,
+            &opts,
+            &|| false,
+        )?;
         indexed += 1;
     }
     state.refresh_index()?;
@@ -621,11 +632,13 @@ mod tests {
         indexer::index_file(
             &s.store,
             &s.inference,
+            &s.media,
             &new_path,
             &lib,
             &IndexOptions {
                 with_vectors: false,
             },
+            &|| false,
         )
         .unwrap();
         s.refresh_index().unwrap();

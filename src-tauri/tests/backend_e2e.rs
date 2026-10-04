@@ -543,11 +543,13 @@ fn rename_moves_the_file_and_the_index_follows() {
     hefty_search::indexer::index_file(
         &state.store,
         &state.inference,
+        &state.media,
         &renamed,
         &library,
         &hefty_search::indexer::IndexOptions {
             with_vectors: false,
         },
+        &|| false,
     )
     .unwrap();
     state.refresh_index().unwrap();

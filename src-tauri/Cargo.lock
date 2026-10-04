@@ -1940,6 +1940,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hefty-media"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "hefty-search"
 version = "0.1.0"
 dependencies = [
@@ -1950,6 +1960,7 @@ dependencies = [
  "dirs-next",
  "global-hotkey",
  "hefty-inference",
+ "hefty-media",
  "image",
  "keyring",
  "notify",

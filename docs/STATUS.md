@@ -26,7 +26,7 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 
 | Lane | Status | Owner |
 | --- | --- | --- |
-| Frontend and desktop search UX | F1-F9 independently accepted; 151 tests green; native/features/visual gates open | Space Bunny UI / Muse |
+| Frontend and desktop search UX | Coordinator round two: 172 tests + five E2E green; residual resting chrome repair active | Space Bunny UI / blocked Muse |
 | Tauri backend and encrypted index | Coordinator: 161 unit + 16 integration green; neutral-image OCR fixed; Muse blocked | Coordinator / blocked Muse critic |
 | Portable local inference and verified model setup | Independent core PASS; coordinator bounded policy suites and real tokenizer pass; Muse policy critic blocked | Coordinator / Muse |
 | Integration and native macOS validation | 14 production-wrapper tests and six namespace tests reported; app validation pending | Coordinator / blocked Muse critic |
@@ -53,6 +53,8 @@ The frame-lifetime repair subsequently passed coordinator checks with actual ext
 Coordinator-executed bounded downloader checks and the fresh real pinned tokenizer download are recorded in docs/verification/024-coordinator-download-policy.md.
 Frontend CI passed exact commit 676910c402553468b0bb1ed85290ccfc0de60d99; later in-progress visual changes are not covered by that run.
 Remote evidence, active ownership, and the explicit incomplete-app self-evaluation are in docs/verification/025-validation-checkpoint.md.
+Round-two UI corrections passed coordinator checks, but visual inspection found a residual Details bar and photo-header mismatch for another narrow repair.
+Executed commands, native viewport limitations, and the missing corpus-revision signal are recorded in docs/verification/026-coordinator-panel-checks.md.
 
 ## Backend handoff
 

@@ -69,18 +69,21 @@ impl MediaBridge {
         let mut config = MediaEngineConfig::new(&scratch, resolve_asr_model(model_root));
         // Optional digest pin. Present for a gated run, absent for an ordinary
         // install; the engine verifies it on every invoke when present.
-        if let Some(digest) = std::env::var("HEFTY_ASR_MODEL_SHA256").ok().filter(|d| !d.is_empty()) {
-            config = config.with_asr_model_sha256(digest);
+        if let Ok(d) = std::env::var("HEFTY_ASR_MODEL_SHA256") {
+            let digest = d.trim().to_string();
+            if !digest.is_empty() {
+                config = config.with_asr_model_sha256(digest);
+            }
         }
         // External programs: bare names resolved on PATH unless pinned. These
         // are host tools, not files this app ships.
-        if let Ok(p) = std::env::var("HEFTY_FFMPEG").filter(|p| !p.is_empty()) {
+        if let Ok(p) = nonempty_env("HEFTY_FFMPEG") {
             config.ffmpeg_path = PathBuf::from(p);
         }
-        if let Ok(p) = std::env::var("HEFTY_FFPROBE").filter(|p| !p.is_empty()) {
+        if let Ok(p) = nonempty_env("HEFTY_FFPROBE") {
             config.ffprobe_path = PathBuf::from(p);
         }
-        if let Ok(p) = std::env::var("HEFTY_WHISPER_CLI").filter(|p| !p.is_empty()) {
+        if let Ok(p) = nonempty_env("HEFTY_WHISPER_CLI") {
             config.whisper_cli_path = PathBuf::from(p);
         }
         // Four seconds of sampling on a 14s clip yields frames at 0/4/8/12, which
@@ -117,7 +120,11 @@ impl MediaBridge {
         cancel: &dyn Fn() -> bool,
     ) -> Result<MediaIndexOutcome, HeftyError> {
         let outcome = self.run(|engine, token| {
-            cancel_checked(cancel, token)?;
+            // Cancellation is signalled through the token rather than returned,
+            // so the engine reports its own Cancelled error with its own code.
+            if cancel() {
+                token.cancel();
+            }
             engine.extract_audio(path, token)
         })?;
 
@@ -259,6 +266,14 @@ fn cancel_checked(cancel: &dyn Fn() -> bool, token: &CancellationToken) -> Resul
     token.checkpoint().map_err(|_| {
         HeftyError::new(ErrorKind::Paused, "Indexing was paused", "Resume indexing to continue.")
     })
+}
+
+/// A non-empty environment variable, or `Err` when unset or blank.
+fn nonempty_env(key: &str) -> Result<String, ()> {
+    match std::env::var(key) {
+        Ok(v) if !v.trim().is_empty() => Ok(v),
+        _ => Err(()),
+    }
 }
 
 /// Default speech-model location under the ordinary user model root.

@@ -44,6 +44,8 @@ The coordinator [compiled the native ARM64 debug executable offline](https://git
 Real media extraction is reported, with frame-lifetime repair, independent review, backend search/seek, and tool bundling still open.
 The frame-lifetime repair now passed [coordinator-run 79 unit tests, twelve real-fixture tests, and one documentation test](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/023-media-frame-lifetime.md), with no fixture skips and unchanged source hashes.
 Timestamped backend media search is active; frontend seek, tool bundling, and independent Muse acceptance remain open.
+The completed [round-two UI corrections](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/verification/026-coordinator-panel-checks.md) passed coordinator typecheck, lint, 172 unit tests, five browser E2E tests, and web build.
+Inspected captures still show two residual resting-state differences under repair; native-window layout, OS glass, and exact reference parity remain unverified.
 Fresh backend/download critics are rate-limited, and native window inspection requires the locked macOS console to be unlocked.
 The [progress page](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/progress.html) and [implementation status](https://github.com/zeeshanhaque21/hefty-search/blob/feat/desktop-search/docs/STATUS.md) track open gates.
 

@@ -272,6 +272,76 @@ fn folder_id_for(root: &Path) -> String {
     crate::store::record_id(root)
 }
 
+/// Index one audio or video file into a record plus its timed occurrences.
+///
+/// The file is always recorded, even when extraction fails, so it appears in
+/// folder counts and can be opened by the user; only the timed text is missing
+/// and the warning says which stable category failed. Occurrences are written in
+/// one transaction, so a re-index replaces the previous set instead of
+/// accumulating duplicates.
+#[allow(clippy::too_many_arguments)]
+fn index_media_file(
+    store: &Store,
+    inference: &InferenceBridge,
+    media: &crate::media::MediaBridge,
+    canonical: &Path,
+    kind: MediaKind,
+    ext: String,
+    name: String,
+    metadata: &std::fs::Metadata,
+    root: &Path,
+    cancel: &dyn Fn() -> bool,
+) -> Result<()> {
+    let outcome = match kind {
+        MediaKind::Audio => media.index_audio(canonical, inference, cancel),
+        _ => media.index_video(canonical, inference, cancel),
+    };
+    let outcome = match outcome {
+        Ok(o) => o,
+        Err(e) if e.kind == ErrorKind::Paused => return Err(e),
+        // Every other media failure degrades to a metadata-only record with a
+        // warning, rather than failing the whole scan.
+        Err(e) => crate::media::MediaIndexOutcome {
+            warning_code: Some("media/extraction_failed".to_string()),
+            warning: Some(format!("{} {}", e.message, e.action)),
+            ..Default::default()
+        },
+    };
+
+    // The media file's own record carries metadata only. Its text lives in the
+    // timed occurrences, so the same words cannot match twice: once as a whole
+    // file and once per spoken span.
+    let secret = RecordSecret {
+        path: canonical.to_string_lossy().into_owned(),
+        name,
+        extension: ext,
+        text: String::new(),
+        width: outcome.width,
+        height: outcome.height,
+        timestamp_seconds: outcome.duration_seconds,
+        ocr: false,
+        warning: outcome.warning.clone(),
+    };
+    let meta = RecordMeta {
+        kind,
+        state: RecordState::Indexed,
+        size_bytes: metadata.len() as i64,
+        modified_unix: metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+        folder_id: folder_id_for(root),
+    };
+    let id = crate::store::record_id(canonical);
+    // No file-level vector: audio has no visual space, and a video's frames are
+    // embedded per occurrence.
+    store.upsert_record(&id, &meta, &secret, None, None)?;
+    store.save_occurrences(&id, &outcome.occurrences)?;
+    Ok(())
+}
+
 fn file_timestamp(metadata: &std::fs::Metadata) -> Option<f64> {
     metadata
         .modified()
@@ -340,6 +410,7 @@ impl ScanHandle {
 pub fn spawn_scan(
     store: Arc<Store>,
     inference: Arc<InferenceBridge>,
+    media: Arc<crate::media::MediaBridge>,
     root: PathBuf,
     progress: Arc<Progress>,
     opts: IndexOptions,
@@ -359,7 +430,7 @@ pub fn spawn_scan(
     let join = std::thread::Builder::new()
         .name("hefty-index".into())
         .spawn(move || {
-            run_scan(&store, &inference, &root, &p, &opts, &cancel_thread);
+            run_scan(&store, &inference, &media, &root, &p, &opts, &cancel_thread);
         })
         .expect("spawn index thread");
 
@@ -373,6 +444,7 @@ pub fn spawn_scan(
 fn run_scan(
     store: &Store,
     inference: &InferenceBridge,
+    media: &crate::media::MediaBridge,
     root: &Path,
     progress: &Arc<Progress>,
     opts: &IndexOptions,
@@ -399,7 +471,8 @@ fn run_scan(
         }
         *progress.current.lock().expect("current lock") = Some(file.clone());
 
-        match index_file(store, inference, file, root, opts) {
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        match index_file(store, inference, media, file, root, opts, &cancelled) {
             Ok(()) => {
                 present.insert(crate::store::record_id(file));
                 progress.processed.fetch_add(1, Ordering::Relaxed);
@@ -469,6 +542,15 @@ mod tests {
         InferenceBridge::new(dir.join("models"))
     }
 
+    /// A bridge with no engine, so a unit test never shells out to ffmpeg.
+    fn media_for() -> crate::media::MediaBridge {
+        crate::media::MediaBridge::unavailable("media disabled in this unit test")
+    }
+
+    fn never_cancelled() -> bool {
+        false
+    }
+
     #[test]
     fn walker_collects_only_supported_visible_files() {
         let d = fixture();
@@ -498,7 +580,7 @@ mod tests {
         };
 
         for f in collect_files(&lib).unwrap() {
-            index_file(&store, &inf, &f, &lib, &opts).unwrap();
+            index_file(&store, &inf, &media_for(), &f, &lib, &opts, &never_cancelled).unwrap();
         }
         let (records, quarantine) = store.load_all().unwrap();
         assert!(quarantine.is_empty());
@@ -518,6 +600,7 @@ mod tests {
         let handle = spawn_scan(
             store,
             inf,
+            Arc::new(media_for()),
             lib,
             progress.clone(),
             IndexOptions {
@@ -546,6 +629,7 @@ mod tests {
         spawn_scan(
             store,
             inf,
+            Arc::new(media_for()),
             lib,
             progress.clone(),
             IndexOptions {
@@ -579,6 +663,7 @@ mod tests {
         spawn_scan(
             store.clone(),
             inf.clone(),
+            Arc::new(media_for()),
             lib.clone(),
             progress.clone(),
             IndexOptions {
@@ -593,6 +678,7 @@ mod tests {
         spawn_scan(
             store.clone(),
             inf,
+            Arc::new(media_for()),
             lib,
             progress2,
             IndexOptions {
@@ -619,11 +705,13 @@ mod tests {
         index_file(
             &store,
             &inference_for(d.path()),
+            &media_for(),
             &target,
             &lib,
             &IndexOptions {
                 with_vectors: false,
             },
+            &never_cancelled,
         )
         .unwrap();
         assert_eq!(
@@ -643,11 +731,13 @@ mod tests {
         let err = index_file(
             &store,
             &inference_for(d.path()),
+            &media_for(),
             &other,
             &lib,
             &IndexOptions {
                 with_vectors: false,
             },
+            &never_cancelled,
         )
         .unwrap_err();
         assert_eq!(err.kind, ErrorKind::Forbidden);
@@ -676,11 +766,13 @@ mod tests {
         index_file(
             &store,
             &inference_for(d.path()),
+            &media_for(),
             &lib.join("invoice-4471.txt"),
             &lib,
             &IndexOptions {
                 with_vectors: false,
             },
+            &never_cancelled,
         )
         .unwrap();
         let (records, _) = store.load_all().unwrap();

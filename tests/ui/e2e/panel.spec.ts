@@ -284,7 +284,15 @@ test('captures the resting panel states for visual comparison', async ({ page })
   const nativeMode = await canvasBackgrounds(page);
   expect(nativeMode.body).toBe('rgba(0, 0, 0, 0)');
   expect(nativeMode.html).toBe('rgba(0, 0, 0, 0)');
-  await page.screenshot({ path: '.local/ui-visual-round2/08-native-mode-transparent.png' });
+  /*
+   * `omitBackground` drops Playwright's own white matte. Without it the capture
+   * looks identical to a white-painted panel no matter what the page does, so
+   * this PNG has a transparent background and a checkerboard host when viewed.
+   */
+  await page.screenshot({
+    path: '.local/ui-visual-round2/08-native-mode-transparent.png',
+    omitBackground: true,
+  });
 
   expect(errors).toEqual([]);
 });
