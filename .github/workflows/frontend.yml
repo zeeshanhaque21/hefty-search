@@ -31,3 +31,24 @@ jobs:
         run: pnpm test
       - name: Web build
         run: pnpm build
+
+      # The packaging and gate scripts carry their own decision logic, and that logic
+      # is what decides whether a native artefact is acceptable. It was only ever
+      # exercised on the maintainer's Mac, where `otool`, `nm` and `codesign` happen
+      # to exist, so a regression in it would have reached a release uncaught.
+      #
+      # These are pure stdlib unittest scripts: no pytest, no npm, no network, no
+      # model download, and they write their scratch under the project's own .local.
+      # PYTHONDONTWRITEBYTECODE keeps __pycache__ out of the checkout. Every case is
+      # asserted by the script and a non-zero exit fails the step; nothing is skipped
+      # silently and no failure is tolerated.
+      #
+      # What this does NOT do, deliberately: it does not build the app or inspect a
+      # real bundle. Those need Darwin toolchains that a Linux runner does not have,
+      # and a step that cannot run here is worse than no step. This locks the logic,
+      # not the artefacts.
+      - name: Native script logic tests
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_build_native.py
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_native_bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/verification/test_gate_environment.py

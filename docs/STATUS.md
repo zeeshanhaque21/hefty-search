@@ -4,6 +4,25 @@ Date: 2026-10-04.
 
 ## Current execution
 
+Current watcher verdict: FAIL on alias topology, reproduced by both critic and coordinator; PR #1 must not merge until repair and re-review.
+Space Bunny is repairing that slice while persistent Backpack and native launch fallback continue independently in PRs #11 and #13.
+
+The tested development baseline has merged into main through PR #9 at 896dc9d607cf2d431d5940ea93e9f85aa8f19687.
+PR #1 now carries follow-up implementation rather than blocking baseline delivery.
+Coordinator current-source watcher checks pass the representative real disk edit and eleven-test suite, and actual runtime network-denied cached inference passes one real test.
+The latest user instruction selects Space Bunny subagents, including fresh-context critics; historical Muse blocks are retained as history, not the current model requirement.
+See docs/verification/058-merged-baseline-and-continuation.md for exact evidence and remaining limits.
+Exact continuation fb64017 frontend/helper CI passed in run 37222307084, including Native script logic tests on Ubuntu.
+The fresh-context Space Bunny baseline critic passed ce25a12 and identified six initially soft-skipped model tests; the coordinator then ran all seven actual real_models cases with selected cache and no skips.
+Persistent Backpack implementation is active separately in issue #10 and draft PR #11, while watcher privacy/restart repairs continue on PR #1.
+The latest native preflight reports IOConsoleLocked=No; isolated native inspection of the previously built artifact is active, without an acceptance claim.
+That historical-artifact inspection finished with no accessible window and no GUI search or rendering pass; corrected evidence is in docs/verification/061-native-live-inspection.md.
+Reliable explicit native launch/reopen and shortcut-conflict fallback are assigned separately in issue #12 and draft PR #13.
+Coordinator current-source watcher privacy/reopen/in-flight representatives and 17 watcher, 165 library, 25 indexing, six namespace, eight action cases pass; fresh-context criticism remains active.
+See docs/verification/062-coordinator-watcher-and-native-boundaries.md for the corrected loop claim and source/runtime boundaries.
+Fresh-context watcher review returned FAIL: aliased private-root paths bypass exclusions, and the reopen expectation compares canonical identity to a raw fixture spelling.
+Coordinator differential production tests pass with tmp-real and fail with its tmp-link alias, confirming the topology gap; watcher merge is held for repair and re-review.
+Concurrent-publication cleanup, unreadable traversal and cross-root queue-loss findings are source-inspected hypotheses until their dedicated regressions execute.
 The user requested an incremental merge rather than holding all completed work behind whole-app acceptance.
 The isolated baseline at abbe816 excludes watcher/offline WIP and repairs a previously ignored required model manifest plus two readiness-message regressions.
 Coordinator isolated inference tests pass 66 cases with seven explicit ignores; see docs/verification/057-incremental-baseline.md.
@@ -16,8 +35,9 @@ Coordinator media helper, browser playback, and production-wrapper transport gat
 Coordinator bounded dispatch, corpus publication/idle refresh, cheap readiness, and 29 native wrapper gates now pass.
 The native link failure is repaired with build-local runtime selection, and an unsigned ARM64 artifact passes structural checks.
 Coordinator production-path guard regression, current-source unsigned app build, helper validation, and settled browser evidence now pass.
+Disjoint native selected-library watcher and network-denied inference validation slices are active.
 Fresh required Muse digest/readiness review of f61caf9 again returned a rate-limit error with no verdict or reset time; see docs/reviews/005-digest-readiness-review.md.
-Exact f61caf9 frontend CI now passes, superseding the failed earlier 0376dc9 snapshot; this is not a native build or independent acceptance verdict.
+Exact abbe816 frontend CI passes, including the evidence checkpoint; this is not a native runtime or independent acceptance verdict.
 Native namespace correction and backend/transport checks passed coordinator reruns; built-app identity and OS-keychain behavior remain unverified.
 The Unicode snippet-offset case reproduced a real panic and is repaired, with coordinator-run 161 library tests, fourteen integration tests, and six namespace tests passing.
 Neutral-filename OCR retrieval now passes coordinator checks, with 161 library tests, sixteen integration tests, and six namespace tests green.
@@ -48,6 +68,9 @@ The current code graph is indexed as hefty-search-build for subsequent source re
 | Corpus publication freshness | Coordinator shared production gate, state wrapper, and idle UI pass; before-load placement source-inspected; no watchers | Coordinator / blocked Muse |
 | Readiness polling | Coordinator 59 ordinary tests and seven explicit ignores pass; truthful status no longer verifies cache; load integrity retained | Coordinator / blocked Muse |
 | Native packaging | Coordinator current-source unsigned ARM64 app builds; 21 structure, 24 checker, and 22 helper cases pass; never launched | Coordinator / blocked Muse |
+| Automatic selected-library watchers | Real OS-event indexing/search, revocation, queue bounds, and lifecycle implementation active; no acceptance yet | Space Bunny backend |
+| Offline runtime inference | Actual sandbox-denied control and selected real embedding verification active; Cargo offline alone is not runtime proof | Space Bunny inference |
+| Portable helper CI | Adding cheap refusal/selection checks to Ubuntu frontend workflow; no new remote result yet | Space Bunny helper tests |
 | Public-reference panel appearance | Reference-inspected visual repair active; native inspection blocked | Space Bunny visual |
 | Exact reference appearance | Blocked on reference activation/access | Reference gate |
 | Native window inspection | Blocked while macOS console is locked | User unlock / Coordinator |
@@ -118,6 +141,9 @@ The ordering owner's test copied its gated algorithm instead of exercising the a
 The shared production helper and corrected guard-removal falsifier now pass coordinator checks, with the before-load dynamic-test limitation explicit in docs/verification/053-coordinator-production-publication-and-native-build.md.
 The current-source unsigned app also builds with explicit local runtime selection and passes 21 structural checks.
 All four regenerated browser captures are visually inspected, and coordinator 228-unit/twelve-browser gates pass in docs/verification/054-coordinator-settled-browser-evidence.md.
+The three pinned PR images render in the logged-in browser, while the native console remains locked.
+The next native watcher and actual network-denial assignments are recorded in docs/verification/055-pinned-pr-images-and-next-native-gates.md.
+The evidence checkpoint's exact frontend CI result and disjoint portable helper-test assignment are in docs/verification/056-evidence-checkpoint-ci-and-helper-gate-assignment.md.
 
 ## Backend handoff
 
@@ -177,7 +203,8 @@ The new corpus generation observes successful publications but does not detect d
 The next watcher slice must use explicitly selected project-local fixtures, exercise real disk mutations through publication/search, and preserve selected-root revocation, symlink guards, and bounded scheduling.
 Browser fixture state is not an acceptance substitute for those native features.
 
-Native webview media delivery, OS rendering/vibrancy, isolated keychain round trip, network-denied inference, and signed distribution remain unverified.
+Native webview media delivery, OS rendering/vibrancy, isolated keychain round trip, whole-app offline behavior, and signed distribution remain unverified.
+Core cached inference has separate coordinator-executed OS-network-denied proof, not a whole-app offline verdict.
 Windows runtime is deferred by the user while default build portability remains required.
 Required independent Muse reviews remain blocked; none of these open gates is waived by coordinator reruns or unsigned artifact structure.
 

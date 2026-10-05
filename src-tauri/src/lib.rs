@@ -20,6 +20,7 @@ pub mod paths;
 pub mod search;
 pub mod state;
 pub mod store;
+pub mod watcher;
 pub mod window;
 
 use error::{ErrorKind, HeftyError, Result};
@@ -95,7 +96,14 @@ pub fn run() {
             },
         )
         .setup(move |app| {
+            // The watcher holds an Arc to the backend, so it can rescan and
+            // publish on its own thread. It is started ONCE here and resumes any
+            // persisted selection; AppState itself holds no back-reference, so
+            // there is no reference cycle.
+            let watcher = watcher::WatchController::new(backend.scan_context());
+            watcher.sync_to_selected_roots();
             app.manage(backend);
+            app.manage(watcher);
             window::install(app.handle())?;
             Ok(())
         })

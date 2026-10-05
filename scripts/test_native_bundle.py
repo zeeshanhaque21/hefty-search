@@ -21,6 +21,7 @@ artefact escapes the project. Each case cleans up its own directory.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import plistlib
 import shutil
@@ -28,6 +29,7 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
@@ -128,10 +130,47 @@ class FakeRunner:
         return 0, ""
 
 
-def install(bundle: Path, **kwargs) -> list[tuple[bool, str]]:
+# Probes the checker requires before it will trust an inspection. All four exist
+# on macOS; none of the first three exist on a Linux runner.
+REQUIRED_PROBES = ("file", "otool", "nm", "codesign")
+
+
+@contextlib.contextmanager
+def probe_tools(available: tuple[str, ...] = REQUIRED_PROBES):
+    """Decides whether the probes are present, so the host does not decide it for us.
+
+    The checker asks the host whether each probe exists before trusting its output.
+    That is the correct behaviour for a real bundle and the wrong thing to leave to
+    chance in a logic test: `FakeRunner` replaces what a probe RETURNS, not whether
+    the checker believes one is installed. On a machine without `otool` the checker
+    therefore refused every bundle, including the good-bundle control, and 9 of
+    these 24 cases went red for a reason that had nothing to do with the logic being
+    tested.
+
+    Scoped to the `check()` call and restored on the way out, failure included.
+    Nothing in the checker is weakened and no checker source is edited: a case that
+    wants the probes missing passes `available=()` and gets the real refusal, which
+    is covered by its own test below.
+    """
+    real_which = shutil.which
+    resolved = {name: f"/synthetic/probe/{name}" for name in available}
+
+    def which(name: str):
+        # A required probe that was not offered is genuinely absent, not "ask the
+        # host". Anything else is none of this test's business.
+        if name in REQUIRED_PROBES:
+            return resolved.get(name)
+        return real_which(name)
+
+    with mock.patch.object(checker.shutil, "which", which):
+        yield
+
+
+def install(bundle: Path, *, probes: tuple[str, ...] = REQUIRED_PROBES, **kwargs) -> list[tuple[bool, str]]:
     """Runs the checker's decision logic against a synthetic bundle with stubbed probes."""
     checker.run = FakeRunner(**kwargs)
-    return checker.check(bundle)
+    with probe_tools(probes):
+        return checker.check(bundle)
 
 
 def good(**overrides):
@@ -165,7 +204,25 @@ def check_bundle(tmp: Path, **overrides):
 
 def test_good_bundle_passes() -> None:
     with scratch_dir("good") as tmp:
-        assert not failures(check_bundle(Path(tmp))), failures(check_bundle(Path(tmp)))
+        reported = failures(check_bundle(Path(tmp)))
+    # Built once. An earlier version passed `check_bundle(...)` a second time as the
+    # assertion message, which only ran when the assertion had already failed, and
+    # then raised FileExistsError from rebuilding the bundle. That replaced the real
+    # diagnostic with a confusing one exactly when it was needed.
+    assert not reported, reported
+
+
+def test_missing_probe_tools_are_reported_not_assumed() -> None:
+    with scratch_dir("notools") as tmp:
+        bundle = make_bundle(Path(tmp))
+        results = install(bundle, probes=(), **good())
+
+    reported = " ".join(failures(results))
+    for tool in ("otool", "nm", "codesign"):
+        assert f"{tool} is not available" in reported, (tool, results)
+    # A good bundle whose inspection never ran must not read as a pass. This is the
+    # case that would otherwise be green on a machine missing every probe.
+    assert len(failures(results)) >= 3, results
 
 
 # --- artifact content ---------------------------------------------------------------

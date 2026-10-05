@@ -18,7 +18,9 @@ use crate::model::{
 use crate::state::AppState as Backend;
 use crate::store::{RecordState, StoredRecordLite};
 use std::path::{Path, PathBuf};
-use tauri::State;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, State};
 
 /// Combined state type used in command signatures.
 type S<'a> = State<'a, Backend>;
@@ -35,8 +37,14 @@ pub fn get_state(state: S<'_>) -> Result<AppState> {
 /// re-validated by every later operation, so a renderer cannot introduce a root
 /// that was never picked.
 #[tauri::command]
-pub fn add_folders(state: S<'_>, paths: Vec<String>) -> Result<AppState> {
-    add_folders_impl(&state, paths)
+pub fn add_folders(app: AppHandle, state: S<'_>, paths: Vec<String>) -> Result<AppState> {
+    let result = add_folders_impl(&state, paths)?;
+    // Keep live watches in step with the selection. `AppHandle` is injected by
+    // Tauri, so the IPC contract the frontend sees is unchanged.
+    if let Some(w) = app.try_state::<crate::watcher::WatchController>() {
+        w.sync_to_selected_roots();
+    }
+    Ok(result)
 }
 
 /// Implementation behind `add_folders`, callable without a Tauri `State`.
@@ -66,7 +74,12 @@ pub fn add_folders_impl(state: &Backend, paths: Vec<String>) -> Result<AppState>
 
 /// Remove a folder from the index. Original files are never deleted.
 #[tauri::command]
-pub fn remove_folder(state: S<'_>, folder_id: String) -> Result<AppState> {
+pub fn remove_folder(app: AppHandle, state: S<'_>, folder_id: String) -> Result<AppState> {
+    // Revoke the watch FIRST, so a notification already queued for this folder
+    // cannot re-index it while the removal is still in progress.
+    if let Some(w) = app.try_state::<crate::watcher::WatchController>() {
+        w.unwatch(&folder_id);
+    }
     remove_folder_impl(&state, folder_id)
 }
 
@@ -671,8 +684,14 @@ fn start_scan(state: &Backend) -> Result<()> {
             state.inference.clone(),
             state.media.clone(),
             root,
-            state.progress.clone(),
             IndexOptions { with_vectors },
+            indexer::ScanControl {
+                progress: state.progress.clone(),
+                cancel: Arc::new(AtomicBool::new(false)),
+                // Never scan the app's own private directories, even when the
+                // selected root contains them.
+                exclude: state.private_roots(),
+            },
         ));
     }
     // Join in the background so the command returns immediately.
@@ -727,12 +746,14 @@ pub fn index_folder_sync(state: &Backend, root: &Path) -> Result<usize> {
     let canonical = crate::paths::canonicalize(root)?;
     let id = crate::store::record_id(&canonical);
     state.store.add_folder(&id, &canonical)?;
-    let files = indexer::collect_files(&canonical)?;
     let opts = IndexOptions {
         // See start_scan: embedding is gated on engine readiness so a fresh
         // index can actually acquire its first vectors.
         with_vectors: state.inference_ready(),
     };
+    // Same private-directory rule the watcher-driven scan uses, so a manual index
+    // cannot read the encrypted index that lives under a selected root.
+    let files = indexer::collect_files_excluding(&canonical, &state.private_roots())?;
     let mut indexed = 0usize;
     for f in &files {
         indexer::index_file(
@@ -850,6 +871,7 @@ mod tests {
             &lib,
             &IndexOptions {
                 with_vectors: false,
+                // A temp fixture has no app-private
             },
             &|| false,
         )
